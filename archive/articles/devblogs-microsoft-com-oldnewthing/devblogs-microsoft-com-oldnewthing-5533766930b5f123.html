@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>What does Windows “posix-style delete” mean, and how do I get it? | rss-cache archive</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f2ea;
+        --card: #fffdfa;
+        --text: #1f2933;
+        --muted: #52606d;
+        --border: #d9cbb8;
+        --accent: #b05a33;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+        color: var(--text);
+        background: linear-gradient(180deg, #fbf8f2 0%, var(--bg) 100%);
+      }
+      main {
+        max-width: 820px;
+        margin: 0 auto;
+        padding: 2.5rem 1.25rem 4rem;
+      }
+      article {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 1.5rem;
+      }
+      h1 {
+        margin-top: 0;
+        font-size: clamp(2rem, 4vw, 3rem);
+        line-height: 1.05;
+      }
+      .meta {
+        color: var(--muted);
+        margin-bottom: 1.2rem;
+      }
+      .links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+        margin-bottom: 1.5rem;
+      }
+      .links a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+      .summary {
+        border-left: 4px solid var(--border);
+        padding-left: 1rem;
+        color: var(--muted);
+        margin-bottom: 1.5rem;
+      }
+      img {
+        max-width: 100%;
+        height: auto;
+      }
+      pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      a {
+        color: var(--accent);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <article>
+        <h1>What does Windows “posix-style delete” mean, and how do I get it?</h1>
+        <div class="meta">The Old New Thing 2026-12-03T15:00:00Z</div>
+        <div class="links">
+          <a href="https://devblogs.microsoft.com/oldnewthing/20261203-00/?p=112918/">Original article</a>
+          <a href="https://ThinkPeace.github.io/rss-cache/archive/articles/devblogs-microsoft-com-oldnewthing/devblogs-microsoft-com-oldnewthing-5533766930b5f123.json">Archive JSON</a>
+          <a href="https://ThinkPeace.github.io/rss-cache/">rss-cache home</a>
+        </div>
+        <div class="summary">Make the name go away faster. The post What does Windows “posix-style delete” mean, and how do I get it? appeared first on The Old New Thing .</div>
+        <div class="content">
+          <p>Windows added a new way of deleting files, known as &#8220;posix-style delete&#8221;. You do it by opening the file with <code>DELETE</code> access and then calling <code>Set­File­Information­By­Handle</code> with <code>File­Disposition­Info­Ex</code> and a <code>FILE_<wbr />DISPOSITION_<wbr />INFO_<wbr />EX</code> structure that specifies <code>FILE_<wbr />DISPOSITION_<wbr />FLAG_<wbr />POSIX_<wbr />SEMANTICS</code> in addition to <code>FILE_<wbr />DISPOSITION_<wbr />FLAG_<wbr />DELETE</code>.</p>
+<pre>#include &lt;wil/result_macros.h&gt;
+#include &lt;wil/resource.h&gt;
+
+HRESULT DeleteWithPosixSemantics(PCWSTR path)
+{
+    wil::unique_file h(CreateFileW(path,
+        DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    RETURN_LAST_ERROR_IF(!h);
+    FILE_DISPOSITION_INFO_EX info{};
+    info.Flags = FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS;
+    RETURN_IF_WIN32_BOOL_FALSE(SetFileInformationByHandle(h.get(), FileDispositionInfoEx,
+        &amp;info, sizeof(info)));
+    return S_OK;
+}
+</pre>
+<p>Okay, that&#8217;s great, but what does Posix semantics mean?</p>
+<p>Deleting a file consists of multiple steps. The most visible part is removing the directory entry. The less visible part is freeing up the disk space. And the invisible part is the various other internal bookkeeping that has to happen.</p>
+<p>In a normal deletion, all three of the those steps happen when the last open handle is closed. This results in the situation where a file has been deleted, but there are still open handles to it, so the file remains visible in the directory <i>even after you deleted it</i>.</p>
+<p>A file in this &#8220;I&#8217;ve already been deleted but am waiting for the last handle to be closed so I can start doing the deletion stuff&#8221; state will return <code>STATUS_<wbr />DELETE_<wbr />PENDING</code> if you try to open it. &#8220;Don&#8217;t open me. I&#8217;m a dead file walking.&#8221;</p>
+<p>Deletion with Posix semantics separates out one of the steps: Removing the directory entry.</p>
+<p>When you specify Posix semantics on deletion, closing the handle <i>on which the deletion was issued</i> causes the directory entry to be removed immediately. The rest of the work is then deferred until the last open handle to the file is closed.</p>
+<p>What this means in the case where there is still an open handle to the file is that the directory entry disappears immediately, but the disk space is not scheduled for reclamation until the last handle is closed.</p>
+<p>Note that I wrote &#8220;scheduled for reclamation&#8221;. When the last handle is closed, the system doesn&#8217;t reclaim the disk space as part of the handle-close operation. Rather, it puts &#8220;reclaim the disk space and clean up the metadata&#8221; on a work queue that it processes in the background.</p>
+<p>This means that if you delete a file with Posix semantics, then the disk space will definitely not be reclaimed until the last handle is closed, and even after you close it, it may take a little while longer. How much longer depends on how busy the system is.</p>
+<p>This delayed reclamation is an annoyance if the purpose of deleting the file was to free up disk space.</p>
+<p>Deletion with Posix semantics does not change any of the other rules about file deletion, such as requiring <code>DELETE</code> access, and that all other open handles be opened with <code>FILE_<wbr />SHARE_<wbr />DELETE</code> sharing mode. All it affects is when the work of deletion happens.</p>
+<table class="cp3" border="1" cellspacing="0" cellpadding="3">
+<tbody>
+<tr>
+<th> </th>
+<th>Normal delete</th>
+<th>Delete with<br />
+Posix semantics</th>
+</tr>
+<tr>
+<td>Requires <tt>DELETE</tt> access</td>
+<td>Yes</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>Requires all other handles<br />
+to be <tt>FILE_<wbr />SHARE_<wbr />DELETE</tt></td>
+<td>Yes</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>Filename disappears when&#8230;</td>
+<td>All handles are closed</td>
+<td>Deleting handle is closed</td>
+</tr>
+<tr>
+<td>Disk space reclaimed&#8230;</td>
+<td>When all handles are closed</td>
+<td>After all handles are closed</td>
+</tr>
+</tbody>
+</table>
+<p><b>Bonus chatter</b>: If you try to unmount a volume before the system can work through all of the deferred deletions, the unmount still occurs immediately, because we don&#8217;t want to slow down volume unmount. The deferred deletions will resume processing when the volume is remounted.</p>
+<p><b>Bonus bonus chatter</b>: If you ask for the final path name for a handle to a file that has been posix-style deleted, it returns you something like <tt>\\?\C:\$Extend\<wbr />$Deleted\<wbr />005200000007D9D9412284ED</tt>. This probably gives you a clue as to how posix-style delete works: The file is moved to a secret directory with a unique name. So the file still has a name; it&#8217;s just not the same that it was opened with.</p>
+<p>The post <a href="https://devblogs.microsoft.com/oldnewthing/20261203-00/?p=112918/">What does Windows &#8220;posix-style delete&#8221; mean, and how do I get it?</a> appeared first on <a href="https://devblogs.microsoft.com/oldnewthing">The Old New Thing</a>.</p>
+        </div>
+      </article>
+    </main>
+  </body>
+</html>

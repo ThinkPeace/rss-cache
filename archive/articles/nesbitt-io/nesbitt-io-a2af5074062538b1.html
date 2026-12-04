@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PURL and VERS in Practice | rss-cache archive</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f2ea;
+        --card: #fffdfa;
+        --text: #1f2933;
+        --muted: #52606d;
+        --border: #d9cbb8;
+        --accent: #b05a33;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+        color: var(--text);
+        background: linear-gradient(180deg, #fbf8f2 0%, var(--bg) 100%);
+      }
+      main {
+        max-width: 820px;
+        margin: 0 auto;
+        padding: 2.5rem 1.25rem 4rem;
+      }
+      article {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 1.5rem;
+      }
+      h1 {
+        margin-top: 0;
+        font-size: clamp(2rem, 4vw, 3rem);
+        line-height: 1.05;
+      }
+      .meta {
+        color: var(--muted);
+        margin-bottom: 1.2rem;
+      }
+      .links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+        margin-bottom: 1.5rem;
+      }
+      .links a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+      .summary {
+        border-left: 4px solid var(--border);
+        padding-left: 1rem;
+        color: var(--muted);
+        margin-bottom: 1.5rem;
+      }
+      img {
+        max-width: 100%;
+        height: auto;
+      }
+      pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      a {
+        color: var(--accent);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <article>
+        <h1>PURL and VERS in Practice</h1>
+        <div class="meta">Andrew Nesbitt 2026-12-03T11:00:00Z</div>
+        <div class="links">
+          <a href="https://nesbitt.io/2026/12/03/purl-and-vers-in-practice.html">Original article</a>
+          <a href="https://ThinkPeace.github.io/rss-cache/archive/articles/nesbitt-io/nesbitt-io-a2af5074062538b1.json">Archive JSON</a>
+          <a href="https://ThinkPeace.github.io/rss-cache/">rss-cache home</a>
+        </div>
+        <div class="summary">Encoding, naming, equality and version range problems from implementing the purl and vers specs in Ruby and Go.</div>
+        <div class="content">
+          <p>Let me share my pain with you. I maintain libraries for Package URLs and VERS version ranges in Ruby (<a href="https://github.com/andrew/purl">purl</a>, <a href="https://github.com/andrew/vers">vers</a>) and Go (<a href="https://github.com/git-pkgs/purl">purl</a>, <a href="https://github.com/git-pkgs/vers">vers</a>), and <a href="https://ecosyste.ms">ecosyste.ms</a> and <a href="https://github.com/git-pkgs">git-pkgs</a> use them anywhere manifests, lockfiles, SBOMs, registry metadata and advisories have to be joined up. In theory the two specs make that kind of cross-ecosystem tooling easy. In practice there are more than forty package types, every one of them has its own rules for names, case, versions and ranges, and the specs cover some of those rules and leave the rest to me. Both specs are also still changing, so I’m chasing them as well as the ecosystems.</p>
+
+<p>Pretty much every fix gets made twice, once per language, then checked against whatever the ecosystem’s own tool does, and then checked again a few months later when the spec text or its test suite has moved. Everything in this post caught me out at least once, and I’ve linked the bug or spec thread where it happened. Hardly any of it failed loudly, either: most of these bugs returned a successful response with wrong or missing data in it, like an empty advisory list for a package that has advisories or a cache entry for a different package, and a scanner reads an empty list as clean.</p>
+
+<p>A <a href="https://github.com/package-url/purl-spec">Package URL</a>, or purl, is a short string that identifies a package: <code class="language-plaintext highlighter-rouge">pkg:npm/%40babel/core@7.24.0</code> is version 7.24.0 of <code class="language-plaintext highlighter-rouge">@babel/core</code> on npm, and <code class="language-plaintext highlighter-rouge">pkg:deb/debian/curl@8.5.0-2?arch=amd64</code> is a Debian build of curl. <a href="https://github.com/package-url/vers-spec">VERS</a> is the same project’s notation for version ranges, where <code class="language-plaintext highlighter-rouge">vers:npm/&gt;=1.2.0|&lt;2.0.0</code> means every npm version from 1.2.0 up to but excluding 2.0.0. Purl is now an Ecma standard, <a href="https://tc54.org/purl/">ECMA-427</a>. CycloneDX and SPDX documents both include purls, the OSV API accepts them as queries. Syft and Trivy emit one for each package they detect.</p>
+
+<h2 id="encoding">Encoding</h2>
+
+<p>Percent-encoding is the first thing to break in a new implementation, partly because the spec text changed. For seven years it contained both “may need to be encoded” and “is unambiguous unencoded everywhere” for a colon, and a <a href="https://github.com/package-url/purl-spec/issues/39">2025 survey in that thread</a> found ten implementations writing <code class="language-plaintext highlighter-rouge">:</code> and four writing <code class="language-plaintext highlighter-rouge">%3A</code>. The current text leaves a colon unencoded everywhere and encodes every other separator when it appears as data, which makes a registry qualifier come out as <code class="language-plaintext highlighter-rouge">repository_url=https:%2F%2Fnpm.example.com</code>. My Go library writes that form, and my Ruby one <a href="https://github.com/andrew/purl/issues/86">writes</a> <code class="language-plaintext highlighter-rouge">https://npm.example.com</code>, which the spec’s grammar notes describe as “not canonical, but usable”, so that older stored strings match. The spec’s <a href="https://github.com/package-url/purl-spec/blob/main/types/oci-definition.json">OCI examples</a> use both <code class="language-plaintext highlighter-rouge">sha256%3A</code> and <code class="language-plaintext highlighter-rouge">sha256:</code>.</p>
+
+<p>Version 1.x of the Ruby gem decoded a literal <code class="language-plaintext highlighter-rouge">+</code> as a space the way HTML forms do, so <code class="language-plaintext highlighter-rouge">pkg:golang/github.com/docker/docker@v28.3.3+incompatible</code> was looked up as <code class="language-plaintext highlighter-rouge">v28.3.3 incompatible</code> and packages.ecosyste.ms reported it missing, along with Debian versions like <code class="language-plaintext highlighter-rouge">15.3-0+deb12u1</code> and the package <code class="language-plaintext highlighter-rouge">gtk+3.0</code>. The same release wrote qualifier values back raw. A stored <code class="language-plaintext highlighter-rouge">repository_url=git%2Bssh%3A%2F%2F...</code> was parsed correctly and re-serialized as <code class="language-plaintext highlighter-rouge">git+ssh://</code>, so the next read produced <code class="language-plaintext highlighter-rouge">git ssh://</code>, at which point a reindex in another service failed on a uniqueness constraint. The <a href="https://github.com/andrew/purl/pull/75">fix</a> was a major version, and of 5,650 real purls I checked it against, ten changed.</p>
+
+<p>The <code class="language-plaintext highlighter-rouge">@</code> sign separates name from version and also starts every npm scope, where the type definition requires it “always percent encoded” as <code class="language-plaintext highlighter-rouge">%40</code>. Plenty of real input has <code class="language-plaintext highlighter-rouge">pkg:npm/@babel/core</code>, the spec’s test suite <a href="https://github.com/package-url/purl-spec/issues/865">contains passing cases</a> written that way, and the reference parsing steps split on the last <code class="language-plaintext highlighter-rouge">@</code>, so <code class="language-plaintext highlighter-rouge">pkg:npm/@babel/core#lib</code> <a href="https://github.com/package-url/purl-spec/issues/547">reads <code class="language-plaintext highlighter-rouge">babel/core</code> as the version</a>. In Homebrew the formula <code class="language-plaintext highlighter-rouge">openssl@3</code> has to be written <code class="language-plaintext highlighter-rouge">pkg:brew/openssl%403</code>, because <code class="language-plaintext highlighter-rouge">pkg:brew/openssl@3</code> is version 3 of a formula called <code class="language-plaintext highlighter-rouge">openssl</code>. A strict parser rejects purls like <code class="language-plaintext highlighter-rouge">pkg:npm/@babel/core</code>, so both of my libraries accept those forms and write back the canonical one.</p>
+
+<h2 id="names">Names</h2>
+
+<p>Each purl type has its own rules for what counts as the same name, written as free text in the type definition, and a parser that skips them produces well-formed strings that fail every lookup. PyPI names are compared after lowercasing and collapsing runs of <code class="language-plaintext highlighter-rouge">-</code>, <code class="language-plaintext highlighter-rouge">_</code> and <code class="language-plaintext highlighter-rouge">.</code> into a single dash. packages.ecosyste.ms stored <code class="language-plaintext highlighter-rouge">typing_extensions</code> as published while generating <code class="language-plaintext highlighter-rouge">pkg:pypi/typing-extensions</code> for it, so a lookup of the service’s own purl <a href="https://github.com/ecosyste-ms/packages/issues/1825">missed the package</a>. My Ruby library folds <code class="language-plaintext highlighter-rouge">zope.interface</code> into <code class="language-plaintext highlighter-rouge">zope-interface</code> as the type definition requires, and my Go one <a href="https://github.com/git-pkgs/purl/issues/69">returns <code class="language-plaintext highlighter-rouge">zope.interface</code></a> from the parser because the upstream <code class="language-plaintext highlighter-rouge">packageurl-go</code> does.</p>
+
+<p>NuGet names are case-insensitive, which the <a href="https://github.com/package-url/purl-spec/blob/main/types/nuget-definition.json">type definition</a> records as <code class="language-plaintext highlighter-rouge">case_sensitive: true</code> next to the note “case-preserving, but case-insensitive”. ecosyste.ms ended up with <a href="https://github.com/ecosyste-ms/packages/issues/674">four rows for <code class="language-plaintext highlighter-rouge">Newtonsoft.Json</code></a> before moving to lowercase storage.</p>
+
+<p>Go module paths are case-sensitive, and the <a href="https://github.com/package-url/purl-spec/blob/main/types/golang-definition.json">golang definition</a> has <code class="language-plaintext highlighter-rouge">case_sensitive: true</code> and, one line down, “The namespace shall be lowercased”, which is what <code class="language-plaintext highlighter-rouge">packageurl-go</code> does. <code class="language-plaintext highlighter-rouge">github.com/Sirupsen/logrus</code> and <code class="language-plaintext highlighter-rouge">github.com/sirupsen/logrus</code> are different zips with different checksums on the module proxy, so when the <a href="/2026/05/11/proxy.html">git-pkgs proxy</a> keyed its cache on the lowercased purl it served whichever was fetched first and <code class="language-plaintext highlighter-rouge">go</code> <a href="https://github.com/git-pkgs/proxy/issues/466">failed the checksum</a> on the other.</p>
+
+<p>The boundary between namespace and name <a href="/2026/02/14/package-management-namespaces.html">varies by type</a> too: Maven joins group and artifact with a colon in its own tools and a slash in a purl. ecosyste.ms stores the colon form, and a client of mine that built lookup names by joining namespace and name with <code class="language-plaintext highlighter-rouge">/</code> for every type <a href="https://github.com/ecosyste-ms/ecosyste_ms_cli/commit/f7875fd9dfd108866a783513ba65f4c4354041e5">got an empty result for every Maven package</a>, advisory lists included. packages.ecosyste.ms built GitHub Actions purls from the first and last path segments of the name, which turned the nested actions <code class="language-plaintext highlighter-rouge">github/gh-aw/actions/setup</code> and <code class="language-plaintext highlighter-rouge">github/gh-aw-actions/setup</code> into <a href="https://github.com/ecosyste-ms/packages/issues/1837">one purl</a>. Docker Hub’s official images have an implicit <code class="language-plaintext highlighter-rouge">library/</code> prefix, so <code class="language-plaintext highlighter-rouge">pkg:docker/python</code> and <code class="language-plaintext highlighter-rouge">pkg:docker/library/python</code> are the same image, and the lookup <a href="https://github.com/ecosyste-ms/packages/issues/626">found only the second</a>.</p>
+
+<p>advisories.ecosyste.ms builds a purl from a stored name by passing the whole name through as the purl name, and its API currently <a href="https://github.com/ecosyste-ms/advisories/issues/1173">returns</a> <code class="language-plaintext highlighter-rouge">pkg:go/github.com%2Fgorilla%2Fmux</code> where the correct purl is <code class="language-plaintext highlighter-rouge">pkg:golang/github.com/gorilla/mux</code>, and the SBOM export on repos.ecosyste.ms interpolates a string to get <a href="https://github.com/ecosyste-ms/repos/issues/1251"><code class="language-plaintext highlighter-rouge">pkg:maven/org.hamcrest:hamcrest</code></a> in place of <code class="language-plaintext highlighter-rouge">pkg:maven/org.hamcrest/hamcrest</code>. My Ruby gem <a href="https://github.com/andrew/purl/issues/84">converts</a> <code class="language-plaintext highlighter-rouge">https://pkg.go.dev/github.com/gorilla/mux</code> to a golang purl with the whole path as its name, when the namespace should be <code class="language-plaintext highlighter-rouge">github.com/gorilla</code> and the name <code class="language-plaintext highlighter-rouge">mux</code>. For the advisories and repos cases I’ve proposed <a href="https://github.com/andrew/purl/issues/85">a helper in the gem</a> that takes an ecosystem and a package name and splits it per type.</p>
+
+<p>The swift type has two naming schemes in use: scanners and advisory databases write the source location, <code class="language-plaintext highlighter-rouge">pkg:swift/github.com/apple/swift-argument-parser</code>, while SwiftPM’s own SBOM output for registry packages writes the registry identity, <code class="language-plaintext highlighter-rouge">pkg:swift/apple/swift-argument-parser</code>. OSV returns an empty list for the second form, and a vulnerability scanner <a href="https://github.com/git-pkgs/git-pkgs/issues/385">reports that as clean</a>. The Go library now distinguishes them by checking the namespace for a dot, and the <a href="https://github.com/package-url/purl-spec/issues/929">spec issue</a> has been open since July 2026.</p>
+
+<h2 id="types">Types</h2>
+
+<p>Every database already has <a href="/2026/03/03/package-management-is-naming-all-the-way-down.html">its own name</a> for each ecosystem, and the purl type adds another:</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>purl type</th>
+      <th>OSV</th>
+      <th>GitHub Advisories</th>
+      <th>packages.ecosyste.ms</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">gem</code></td>
+      <td><code class="language-plaintext highlighter-rouge">RubyGems</code></td>
+      <td><code class="language-plaintext highlighter-rouge">rubygems</code></td>
+      <td><code class="language-plaintext highlighter-rouge">rubygems</code></td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">pypi</code></td>
+      <td><code class="language-plaintext highlighter-rouge">PyPI</code></td>
+      <td><code class="language-plaintext highlighter-rouge">pip</code></td>
+      <td><code class="language-plaintext highlighter-rouge">pypi</code></td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">cargo</code></td>
+      <td><code class="language-plaintext highlighter-rouge">crates.io</code></td>
+      <td><code class="language-plaintext highlighter-rouge">rust</code></td>
+      <td><code class="language-plaintext highlighter-rouge">cargo</code></td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">golang</code></td>
+      <td><code class="language-plaintext highlighter-rouge">Go</code></td>
+      <td><code class="language-plaintext highlighter-rouge">go</code></td>
+      <td><code class="language-plaintext highlighter-rouge">go</code></td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">composer</code></td>
+      <td><code class="language-plaintext highlighter-rouge">Packagist</code></td>
+      <td><code class="language-plaintext highlighter-rouge">composer</code></td>
+      <td><code class="language-plaintext highlighter-rouge">packagist</code></td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">hex</code></td>
+      <td><code class="language-plaintext highlighter-rouge">Hex</code></td>
+      <td><code class="language-plaintext highlighter-rouge">erlang</code></td>
+      <td><code class="language-plaintext highlighter-rouge">hex</code></td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">swift</code></td>
+      <td><code class="language-plaintext highlighter-rouge">SwiftURL</code></td>
+      <td><code class="language-plaintext highlighter-rouge">swift</code></td>
+      <td><code class="language-plaintext highlighter-rouge">swiftpm</code></td>
+    </tr>
+    <tr>
+      <td><code class="language-plaintext highlighter-rouge">githubactions</code></td>
+      <td><code class="language-plaintext highlighter-rouge">GitHub Actions</code></td>
+      <td><code class="language-plaintext highlighter-rouge">actions</code></td>
+      <td><code class="language-plaintext highlighter-rouge">actions</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<p>Every project of mine that handles purls contains a copy of this table, and the copies have diverged. The git-pkgs proxy stored one package under both <code class="language-plaintext highlighter-rouge">gem</code> and <code class="language-plaintext highlighter-rouge">rubygems</code> because <a href="https://github.com/git-pkgs/proxy/issues/415">two code paths</a> used different tables. A wrong entry usually produces an empty result and a success status: the Grype database uses Syft’s names (<code class="language-plaintext highlighter-rouge">go-module</code>, <code class="language-plaintext highlighter-rouge">rust-crate</code>, <code class="language-plaintext highlighter-rouge">java-archive</code>), so <a href="https://github.com/git-pkgs/vulns/issues/64">seven ecosystems return empty results</a> through a table written with other names. An error can fail more than the one entry, as with OSV’s batch endpoint, which returned a <a href="https://github.com/git-pkgs/git-pkgs/issues/276">400 for the whole batch</a> when one ecosystem name was unrecognised. advisories.ecosyste.ms stores advisories under <code class="language-plaintext highlighter-rouge">packagist</code>, <code class="language-plaintext highlighter-rouge">hex</code>, <code class="language-plaintext highlighter-rouge">pub</code>, <code class="language-plaintext highlighter-rouge">actions</code> and <code class="language-plaintext highlighter-rouge">swift</code> (GitHub’s name, where packages.ecosyste.ms uses <code class="language-plaintext highlighter-rouge">swiftpm</code>). Its table of eleven purl types omits all five, and a lookup by <code class="language-plaintext highlighter-rouge">pkg:composer/symfony/http-kernel</code> currently <a href="https://github.com/ecosyste-ms/advisories/issues/1173">returns a 400</a>.</p>
+
+<p>People writing purls by hand use the registry’s name, and <code class="language-plaintext highlighter-rouge">pkg:rubygems/rake@13.0.0</code>, <code class="language-plaintext highlighter-rouge">pkg:crates/serde</code> and <code class="language-plaintext highlighter-rouge">pkg:go/...</code> all parse as valid purls with unregistered types. Denylist entries written like that in the proxy config failed to match and the proxy served the blocked version, so it now <a href="https://github.com/git-pkgs/proxy/pull/834">refuses them at startup</a>. ecosyste.ms defaults the type to the registry’s class name, which shipped <code class="language-plaintext highlighter-rouge">pkg:openvsx/...</code> for <a href="https://github.com/ecosyste-ms/packages/issues/1918">Open VSX</a> when the registered type is <code class="language-plaintext highlighter-rouge">vscode-extension</code> with a <code class="language-plaintext highlighter-rouge">repository_url</code>. Both my libraries used <code class="language-plaintext highlighter-rouge">pkg:homebrew</code> before <code class="language-plaintext highlighter-rouge">brew</code> <a href="/2026/07/17/plumbing-homebrew-into-the-vulnerability-ecosystem.html">was registered</a>, and both accept it as an alias. Chef and Vagrant are unregistered, Helm’s type has been an <a href="https://github.com/package-url/purl-spec/pull/236">open pull request</a> since 2023, and for those my manifest parser returns an empty purl.</p>
+
+<h2 id="registries">Registries</h2>
+
+<p>A purl names a package within a type, and the type implies a default registry, so <code class="language-plaintext highlighter-rouge">pkg:npm/lodash</code> is lodash on registry.npmjs.org. Anything else is meant to carry a <code class="language-plaintext highlighter-rouge">repository_url</code> qualifier, which works only if both sides write the URL identically, and the spec’s examples put <code class="language-plaintext highlighter-rouge">gcr.io</code>, with no scheme, <a href="https://github.com/package-url/purl-spec/issues/140">in that qualifier</a>. Maven Central is served from both <code class="language-plaintext highlighter-rouge">repo1.maven.org</code> and <code class="language-plaintext highlighter-rouge">repo.maven.apache.org</code>, and <a href="https://github.com/package-url/purl-spec/issues/303">whether the qualifier is needed</a> for the one the spec lists as non-default is an open issue. Cargo’s lockfile records the default index as a git URL, which my manifest parser <a href="https://github.com/git-pkgs/git-pkgs/issues/309">passed through as a qualifier</a>, and the ecosyste.ms registry lookup for that URL came back empty. Scanners routinely omit the qualifier, so a Trivy purl for an artifact hosted on a project’s own Maven repository <a href="https://github.com/ecosyste-ms/packages/issues/1267">gets looked up on Central</a> and returns 404.</p>
+
+<p>Containers have two types: <code class="language-plaintext highlighter-rouge">pkg:docker</code> allows the registry host in the namespace, and <code class="language-plaintext highlighter-rouge">pkg:oci</code> forbids a namespace and puts the whole location in <code class="language-plaintext highlighter-rouge">repository_url</code>. Implementations <a href="https://github.com/package-url/purl-spec/issues/425">parse the overlap differently</a>, and in the proxy a pull checked as <code class="language-plaintext highlighter-rouge">pkg:oci</code> passes a denylist entry written for the same image as <code class="language-plaintext highlighter-rouge">pkg:docker</code>.</p>
+
+<p>Distro packages put the distribution in the namespace (<code class="language-plaintext highlighter-rouge">pkg:deb/debian/openssl</code>) and the release in a <code class="language-plaintext highlighter-rouge">distro</code> qualifier that <a href="https://github.com/package-url/purl-spec/issues/423">appears only in the examples</a> of the deb and rpm definitions. Trivy and syft write <code class="language-plaintext highlighter-rouge">debian-12</code> or <code class="language-plaintext highlighter-rouge">ubuntu-22.04</code>, package archives use codenames, and the translation is a <a href="https://github.com/git-pkgs/registries/issues/143">hand-maintained table</a>. A consumer that skips the qualifier gets <a href="https://github.com/git-pkgs/vulns/issues/70">every release’s advisories</a> for the package at once. The epoch is part of the version for deb and a <a href="https://github.com/package-url/purl-spec/issues/151">separate qualifier for rpm</a>, and real purls have it in the version, in the qualifier, or absent.</p>
+
+<p>Scanners report binary packages (<code class="language-plaintext highlighter-rouge">libssl3</code>) while most indexes and advisories are keyed by source package (<code class="language-plaintext highlighter-rouge">openssl</code>). Syft bridges the two with an <code class="language-plaintext highlighter-rouge">upstream</code> qualifier, and a lookup that skips it <a href="https://github.com/ecosyste-ms/packages/pull/1985">searches for <code class="language-plaintext highlighter-rouge">libssl3</code></a> in an index keyed by <code class="language-plaintext highlighter-rouge">openssl</code>. A package installed from a third-party apt repository such as PGDG gets the same <code class="language-plaintext highlighter-rouge">pkg:deb/debian/...</code> purl as Debian’s own build, so PGDG’s build is <a href="https://github.com/ecosyste-ms/packages/issues/1981">matched against Debian’s advisories</a>.</p>
+
+<h2 id="manifests">Manifests</h2>
+
+<p>Lockfiles are full of entries that come from local paths, URLs and git checkouts, and a parser that mints a purl for each one sends them all to registry and advisory lookups. Before I added a flag marking an entry as having no purl, <code class="language-plaintext highlighter-rouge">deno.json</code> imports of local paths and URLs <a href="https://github.com/git-pkgs/manifests/issues/116">became</a> <code class="language-plaintext highlighter-rouge">pkg:deno/.%2Fsrc%2Futils%2F</code> and <code class="language-plaintext highlighter-rouge">pkg:deno/node:fs</code>. <a href="/2026/09/01/git-submodules-as-a-package-manager.html">Git submodules</a> were <a href="https://github.com/git-pkgs/manifests/pull/129">named by their checkout path</a>, and every package in an <code class="language-plaintext highlighter-rouge">renv.lock</code>, Bioconductor and GitHub sources included, <a href="https://github.com/git-pkgs/manifests/issues/123">was given</a> a <code class="language-plaintext highlighter-rouge">pkg:cran</code> purl.</p>
+
+<p>The same parser currently <a href="https://github.com/git-pkgs/manifests/issues/178">gives</a> a <code class="language-plaintext highlighter-rouge">package.json</code> dependency on <code class="language-plaintext highlighter-rouge">file:../local-lib</code> the purl <code class="language-plaintext highlighter-rouge">pkg:npm/local-lib</code>, which identifies whatever package has that name on npmjs.org, and a package-lock entry for <code class="language-plaintext highlighter-rouge">lodash</code> installed under the alias <code class="language-plaintext highlighter-rouge">my-lodash</code> <a href="https://github.com/git-pkgs/manifests/issues/177">comes out</a> as <code class="language-plaintext highlighter-rouge">pkg:npm/my-lodash</code>. A Gemfile.lock git remote is <a href="https://github.com/git-pkgs/manifests/issues/179">written</a> into <code class="language-plaintext highlighter-rouge">repository_url</code>, the qualifier for an alternative gem server. A Cargo <code class="language-plaintext highlighter-rouge">[patch]</code> section or an npm <code class="language-plaintext highlighter-rouge">overrides</code> block (or <code class="language-plaintext highlighter-rouge">replace</code> in go.mod) <a href="/2026/05/01/patching-and-forking-in-package-managers.html">swaps the code</a> that gets installed while the lockfile <a href="https://github.com/git-pkgs/manifests/issues/105">records the registry’s name and version</a>.</p>
+
+<p>A manifest declares a range where a purl has a version, and the version component is an opaque string, so <code class="language-plaintext highlighter-rouge">pkg:npm/lodash@^4.17.21</code> is a valid purl. One git-pkgs command built that purl and then derived the tarball URL <a href="https://github.com/git-pkgs/git-pkgs/issues/239"><code class="language-plaintext highlighter-rouge">lodash-^4.17.21.tgz</code></a> from it. The SBOM export on repos.ecosyste.ms <a href="https://github.com/ecosyste-ms/repos/issues/1251">puts</a> <code class="language-plaintext highlighter-rouge">^7.19.6</code> in the CycloneDX <code class="language-plaintext highlighter-rouge">version</code> field. The spec provides a <code class="language-plaintext highlighter-rouge">vers</code> qualifier on a versionless purl for this, though what a versionless purl means on its own (the package in general, or all its versions) was <a href="https://github.com/package-url/purl-spec/issues/257">debated and moved to a discussion board</a>, where it is open. Dropping the version to get a map key <a href="https://github.com/git-pkgs/git-pkgs/issues/345">collapsed a lockfile</a> with <code class="language-plaintext highlighter-rouge">debug@2.6.9</code> and <code class="language-plaintext highlighter-rouge">debug@4.3.4</code> to one entry.</p>
+
+<p>A versioned purl maps to several files in some ecosystems, since <code class="language-plaintext highlighter-rouge">pkg:gem/nokogiri@1.16.0</code> covers a source gem and a precompiled gem <a href="/2026/02/17/platform-strings.html">per platform</a>, and a resolver that drops the <code class="language-plaintext highlighter-rouge">platform</code> qualifier turns <code class="language-plaintext highlighter-rouge">pkg:gem/jruby-launcher@1.1.2?platform=java</code> into <a href="https://github.com/git-pkgs/registries/issues/142">the URL of the ruby-platform gem</a>, which returns 403. My Gemfile.lock parser currently <a href="https://github.com/git-pkgs/manifests/issues/180">strips the platform</a> from <code class="language-plaintext highlighter-rouge">nokogiri (1.16.5-arm64-darwin)</code> and reports the purl of the source gem.</p>
+
+<h2 id="equality">Equality</h2>
+
+<p>The standard requires that “equivalent PURLs are consistently resolved to the same canonical representation”, and the definition of equivalent is <a href="https://github.com/package-url/purl-spec/issues/975">an open issue</a>. Qualifier order is only recommended, and whether unknown qualifiers count is <a href="https://github.com/package-url/purl-spec/issues/622">also open</a>. Several of the per-type rules (NuGet case, Docker’s <code class="language-plaintext highlighter-rouge">library/</code>, conda’s channel appearing as namespace or qualifier) change stored data when applied to the canonical string. String comparison reports two NuGet names that differ only in case as different packages, and two Go paths that differ only in case as the same package once lowercased.</p>
+
+<p>A <a href="https://github.com/git-pkgs/purl/pull/50">pull request from simonchrz</a> gave the Go library a second form: the stored purl is the canonical string it already produced, and a comparison form applies additional per-type folding rules and is used only as a key. <code class="language-plaintext highlighter-rouge">ComparisonForm</code> returns a copy of the purl with six per-type rules applied:</p>
+
+<ul>
+  <li>PyPI names are lowercased and folded</li>
+  <li>NuGet names and versions are lowercased</li>
+  <li>a leading <code class="language-plaintext highlighter-rouge">v</code> is stripped from a Composer version, since Packagist stores the tag <code class="language-plaintext highlighter-rouge">v6.1.7</code> and Composer resolves it as <code class="language-plaintext highlighter-rouge">6.1.7</code></li>
+  <li>a conda channel written as a namespace or as <code class="language-plaintext highlighter-rouge">channel/name</code> moves into the <code class="language-plaintext highlighter-rouge">channel</code> qualifier</li>
+  <li>an OCI namespace is joined onto the name</li>
+  <li>a Swift registry identity is lowercased, while a source location such as <code class="language-plaintext highlighter-rouge">github.com/apple</code> is copied as written</li>
+</ul>
+
+<p>Docker’s <code class="language-plaintext highlighter-rouge">library/</code> prefix is <a href="https://github.com/git-pkgs/purl/issues/70">absent from the six</a>. The rules are applied in <code class="language-plaintext highlighter-rouge">ComparisonForm</code> alone, which equality checks and deduplication call, because callers have already stored the output of <code class="language-plaintext highlighter-rouge">Parse</code> and <code class="language-plaintext highlighter-rouge">String</code> as keys and a change there would orphan those rows.</p>
+
+<p>The proxy had four separate implementations of “same package” in its denylist, cache, cooldown and mirror before they were <a href="https://github.com/git-pkgs/proxy/pull/589">consolidated</a> onto it, and earlier it had written <a href="https://github.com/git-pkgs/proxy/issues/207">two rows</a> for <code class="language-plaintext highlighter-rouge">Django</code> and <code class="language-plaintext highlighter-rouge">django</code>. In a database the comparison form needs its own column and index. A bulk lookup on packages.ecosyste.ms that OR-ed a normalised-name predicate for a hundred PyPI purls took <a href="https://github.com/ecosyste-ms/packages/pull/1863">84 seconds</a>, and 25 milliseconds once it was grouped by ecosystem.</p>
+
+<p>The newer ecosyste.ms <a href="https://github.com/ecosyste-ms/packages/pull/1806">purl lookup</a> returns one result per input, in order, marked <code class="language-plaintext highlighter-rouge">matched</code>, <code class="language-plaintext highlighter-rouge">missing</code> or <code class="language-plaintext highlighter-rouge">ambiguous</code>, because a bulk response keyed by the server’s canonical purl omits every input that was spelled differently. On the advisories side, an empty list for a Debian build missing from the service’s data <a href="https://github.com/ecosyste-ms/advisories/issues/1150">reads as a clean result</a>, and that issue is open.</p>
+
+<h2 id="versions">Versions</h2>
+
+<p>A purl version is an opaque string, and VERS has to order versions, because a range is defined by ordering. The VERS <a href="https://github.com/package-url/vers-spec/blob/main/vers-types-index.json">type index</a> registers two schemes, npm and pypi. The <a href="https://github.com/package-url/vers-spec/blob/main/docs/types/vers-types.md">types document</a> describes fifteen ecosystems in a sentence each, the type definition schema has <a href="https://github.com/package-url/vers-spec/issues/150">no field for comparison rules</a>, and the <code class="language-plaintext highlighter-rouge">generic</code> type uses an algorithm that “will be specified later”, so each scheme’s ordering has to be ported from the native tool.</p>
+
+<p>Falling back to a semver-shaped comparator for everything is the mistake I made in both libraries, and it returns a wrong answer instead of an error. In the Go library <code class="language-plaintext highlighter-rouge">5.2b1</code> parsed as <code class="language-plaintext highlighter-rouge">5.0.0</code> because the integer conversion of <code class="language-plaintext highlighter-rouge">2b1</code> failed and the error was discarded, so <code class="language-plaintext highlighter-rouge">vers:pypi/&lt;5.2b1|&gt;=5.1</code> <a href="https://github.com/git-pkgs/vers/issues/24">contained <code class="language-plaintext highlighter-rouge">6.0.3</code></a>. The same comparator read a RubyGems fourth segment as a prerelease (<code class="language-plaintext highlighter-rouge">1.0.0 &gt; 1.0.0.1</code>) and put Maven’s <code class="language-plaintext highlighter-rouge">1.0-sp1</code> below <code class="language-plaintext highlighter-rouge">1.0</code> when <code class="language-plaintext highlighter-rouge">sp</code> sorts above the release. It also parsed Debian’s <code class="language-plaintext highlighter-rouge">1:2.3.4-1</code> as <code class="language-plaintext highlighter-rouge">0.3.4-1</code> and <code class="language-plaintext highlighter-rouge">1.0~rc1</code> as <code class="language-plaintext highlighter-rouge">1.0.0</code> (<a href="https://github.com/git-pkgs/vers/issues/25">all in one issue</a>). Alpine had been delegated to the Gentoo comparator, which made <code class="language-plaintext highlighter-rouge">1.0_git</code> equal <code class="language-plaintext highlighter-rouge">1.0</code>, until I <a href="https://github.com/git-pkgs/vers/pull/45">ported the apk-tools tokenizer</a>, and Bazel’s ordering is covered in <a href="/2026/08/27/bazel-module-versions-arent-semver.html">a separate post</a>.</p>
+
+<p>Go module versions include a leading <code class="language-plaintext highlighter-rouge">v</code>, and OSV and GitHub advisories for Go omit it, which is an <a href="https://github.com/package-url/purl-spec/issues/294">open purl spec issue</a>, so a version copied from an advisory into a config file fails to match the <code class="language-plaintext highlighter-rouge">v</code>-prefixed version the module proxy serves. The Go vers library strips the <code class="language-plaintext highlighter-rouge">v</code> for other schemes, and a user converting distro advisories <a href="https://github.com/git-pkgs/vers/issues/60">reported</a> rpm versions like openEuler’s <code class="language-plaintext highlighter-rouge">v1.11.1-8.oe1</code>, where the <code class="language-plaintext highlighter-rouge">v</code> is part of the version and stripping it makes an exact range fail to contain its own version. In opam, <code class="language-plaintext highlighter-rouge">v0.17.0</code> is valid and sorts after every version that starts with a digit.</p>
+
+<h2 id="ranges">Ranges</h2>
+
+<p>A vers string is a flat list of constraints separated by pipes, and the spec text is that the pipes “do not mean ‘and’ or ‘or’”. The list is sorted by version, and containment iterates over it, pairing each lower bound with the next upper bound, so <code class="language-plaintext highlighter-rouge">&gt;=1.0.0|&lt;2.0.0|&gt;=3.0.0|&lt;4.0.0</code> is two intervals, which <a href="https://github.com/package-url/vers-spec/issues/20">readers</a> and implementers both get wrong. Since 2026 only the canonical form is valid, so unsorted or duplicated constraints <a href="https://github.com/package-url/vers-spec/pull/65">must be rejected</a>, and <code class="language-plaintext highlighter-rouge">vers:npm/=1.2.3</code> is an error because equality is written as a bare version. One required case in the spec’s test vectors <a href="https://github.com/package-url/vers-spec/issues/159">repeats a version</a>, which the same rule rejects.</p>
+
+<p>VERS has no way to write an empty range or a prerelease policy, and native ranges use both. npm’s <code class="language-plaintext highlighter-rouge">1.1.2 1.2.2</code> (a space means AND, so its match set is empty) appears in advisory data. The upstream npm tests parsed a space as a union until <a href="https://github.com/package-url/vers-spec/pull/146">a fix in October 2026</a>, and my Go library matched those tests and emitted <code class="language-plaintext highlighter-rouge">vers:npm/1.1.2|1.2.2</code>, which matches two versions the original excludes; it now <a href="https://github.com/git-pkgs/vers/pull/63">returns a sentinel</a> and the Ruby one raises. In npm and Composer a range like <code class="language-plaintext highlighter-rouge">&lt;2.0.0</code> excludes <code class="language-plaintext highlighter-rouge">2.0.0-rc1</code> under rules that depend on how the range was written, and Elixir’s <code class="language-plaintext highlighter-rouge">~&gt; 0.1.5</code> excludes <code class="language-plaintext highlighter-rouge">0.2.0-alpha.7</code> while the interval it converts to, <code class="language-plaintext highlighter-rouge">&gt;=0.1.5|&lt;0.2.0</code>, <a href="https://github.com/package-url/vers-spec/issues/49">includes it</a>.</p>
+
+<p>Operators that look alike mean different things across ecosystems, and the Ruby library first <a href="https://github.com/andrew/vers/issues/37">rejected Cargo’s comma form</a> while both libraries computed the wrong bounds for npm’s tilde on <a href="https://github.com/git-pkgs/vers/issues/8">versions containing a zero</a>:</p>
+
+<ul>
+  <li><code class="language-plaintext highlighter-rouge">^0.0.3</code> is exactly <code class="language-plaintext highlighter-rouge">0.0.3</code> in npm and <code class="language-plaintext highlighter-rouge">&gt;=0.0.3 &lt;0.1.0</code> in Dart’s pub</li>
+  <li>a bare <code class="language-plaintext highlighter-rouge">1.2.3</code> is an exact version in npm and <code class="language-plaintext highlighter-rouge">^1.2.3</code> in Cargo</li>
+  <li>a comma is AND in Cargo, PyPI and RubyGems, and a space is AND in npm</li>
+  <li>PyPI’s <code class="language-plaintext highlighter-rouge">~=1.4.5</code> and RubyGems’ <code class="language-plaintext highlighter-rouge">~&gt; 1.4.5</code> match the same versions until an epoch or a <code class="language-plaintext highlighter-rouge">.dev</code> segment is involved</li>
+  <li>PyPI’s <code class="language-plaintext highlighter-rouge">&lt;2.0</code> excludes <code class="language-plaintext highlighter-rouge">2.0rc1</code> and <code class="language-plaintext highlighter-rouge">==1.0</code> matches <code class="language-plaintext highlighter-rouge">1.0+local</code>, so matching a specifier differs from comparing versions</li>
+  <li>RubyGems’ <code class="language-plaintext highlighter-rouge">~&gt; 1.2</code> excludes <code class="language-plaintext highlighter-rouge">2.0.a</code>, and the Ruby library currently <a href="https://github.com/andrew/vers/issues/53">includes it</a></li>
+  <li>a bare <code class="language-plaintext highlighter-rouge">1.0</code> in a Maven POM is a soft requirement that dependency mediation can replace</li>
+</ul>
+
+<p>Compound requirements are open bugs in both libraries as I write this. The Ruby library <a href="https://github.com/andrew/vers/issues/52">reads</a> the RubyGems requirement <code class="language-plaintext highlighter-rouge">~&gt; 1.2, &gt;= 1.2.5</code> as a single version, while the Go one parses it correctly and then <a href="https://github.com/git-pkgs/vers/issues/71">serializes</a> every comparator as <code class="language-plaintext highlighter-rouge">vers:gem/&gt;=1.2|&gt;=1.2.5|&lt;2</code>, which reparses as a range containing <code class="language-plaintext highlighter-rouge">5.0.0</code>. The Ruby library <a href="https://github.com/andrew/vers/issues/54">serializes Hex’s <code class="language-plaintext highlighter-rouge">and</code></a> the same way. It also <a href="https://github.com/andrew/vers/issues/57">accepts</a> the Go range <code class="language-plaintext highlighter-rouge">&gt;= 1.0.0 &lt; 2.0.0</code> as a single lower bound, so the range contains <code class="language-plaintext highlighter-rouge">3.0.0</code>; in advisory data that range has a comma. Maven’s <code class="language-plaintext highlighter-rouge">[1.0,2.0],[3.0,4.0]</code> is a union of two ranges, and the Go library <a href="https://github.com/git-pkgs/vers/issues/70">returns</a> one range whose upper bound is the string <code class="language-plaintext highlighter-rouge">2.0],[3.0,4.0</code>.</p>
+
+<p>GitHub writes advisory ranges as <code class="language-plaintext highlighter-rouge">&gt;= 1.0, &lt; 2.0</code> for every ecosystem, which is valid native syntax in Cargo, PyPI and RubyGems and invalid in npm. When the Ruby library’s parsers became stricter, a <code class="language-plaintext highlighter-rouge">rescue</code> around the conversion in advisories.ecosyste.ms turned each rejection into an empty affected-versions list, and most compound ranges <a href="https://github.com/ecosyste-ms/advisories/issues/1106">returned empty matches for about ten days</a>. Stored ranges consisting of an operator alone <a href="https://github.com/andrew/vers/pull/46">parsed as unbounded</a> and flagged every release. An advisory range lists the versions that contain a bug and a manifest range lists the versions a resolver may install, so an advisory range includes prereleases that a package manager’s matching rule skips. OSV’s range for a Next.js advisory, <code class="language-plaintext highlighter-rouge">&gt;=16.0.0|&lt;16.3.3</code>, <a href="https://github.com/git-pkgs/vers/issues/50">excluded</a> <code class="language-plaintext highlighter-rouge">16.3.0-canary.97</code> under npm’s rule. An install should skip that version and a scanner should report it. The Ruby library has an <code class="language-plaintext highlighter-rouge">include_prerelease</code> option for this and the Go one has an open issue.</p>
+
+<p>Ranges come from untrusted input, and a few thousand <code class="language-plaintext highlighter-rouge">!=</code> constraints ran for seconds in both libraries before <a href="https://github.com/git-pkgs/vers/pull/64">input</a> <a href="https://github.com/andrew/vers/pull/20">limits</a> went in. The Go library’s Conan parser recurses on <code class="language-plaintext highlighter-rouge">1 - 2</code> until it <a href="https://github.com/git-pkgs/vers/issues/69">overflows the stack</a>, a fatal error in Go that ends the process.</p>
+
+<h2 id="tests">Tests</h2>
+
+<p>Both specs ship a test suite, and my libraries passed both with the bugs in this post present. Purl’s moved from a single JSON file to per-type files in 2025, after which my Ruby gem’s compliance test loaded zero cases and reported the skip as a pass for over a year while the README <a href="https://github.com/andrew/purl/issues/73">said 100%</a>. The suite requires an uppercase qualifier key to <a href="https://github.com/package-url/purl-spec/issues/942">fail in one case and pass in another</a>. The VERS suite has 491 npm conversion cases and one npm containment case, 977 Maven comparisons and zero Maven ranges, and <a href="https://github.com/git-pkgs/vers/issues/36">zero cases</a> for Cargo, Composer, deb, rpm or Go, so the build passed with the PyPI prerelease bug present.</p>
+
+<p>Each ecosystem’s own tests found the bugs: the Go library now <a href="https://github.com/git-pkgs/vers/pull/38">harvests fixtures</a> from node-semver, pypa/packaging, RubyGems, composer/semver, dpkg, rpm, apk-tools and others, and every batch of imported fixtures came with comparator fixes. For purl I run a new parser over a few thousand purls from production data and diff the output against the old one.</p>
+
+<h2 id="upstream">Upstream</h2>
+
+<p>The second edition of ECMA-427 makes unregistered types <a href="https://github.com/package-url/purl-spec/issues/286">valid with a warning</a>, the 2025 rewrite put the encoding rules in one clause, and a <a href="https://github.com/package-url/purl-spec/issues/780"><code class="language-plaintext highlighter-rouge">git</code> type</a> was added in 2026. The <code class="language-plaintext highlighter-rouge">distro</code> qualifier was ruled out of scope for that edition, and the proposal to replace <code class="language-plaintext highlighter-rouge">golang</code> with a <code class="language-plaintext highlighter-rouge">go</code> type that takes the whole module path as its name has been <a href="https://github.com/package-url/purl-spec/pull/338">open since 2024</a> with 76 comments.</p>
+
+<p>Sixteen of the twenty-four spec issues and pull requests linked in this post are open. The type definitions and test cases are JSON files in the two spec repositories, so a fix merged there shows up in the test run of every library that syncs them, and the fixtures harvested for the Go vers library are <a href="https://github.com/git-pkgs/vers/issues/54">due to go upstream</a>. Checking the examples for this post produced eleven new issues on my four libraries and four on my manifest parser while both suites passed.</p>
+
+<p>And don’t even get me started on <a href="https://github.com/CycloneDX/transparency-exchange-api">TEA</a>.</p>
+        </div>
+      </article>
+    </main>
+  </body>
+</html>
