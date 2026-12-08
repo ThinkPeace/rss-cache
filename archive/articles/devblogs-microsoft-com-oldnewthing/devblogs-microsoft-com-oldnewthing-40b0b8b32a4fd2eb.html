@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>API design note: Avoiding the mutex trap | rss-cache archive</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f2ea;
+        --card: #fffdfa;
+        --text: #1f2933;
+        --muted: #52606d;
+        --border: #d9cbb8;
+        --accent: #b05a33;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+        color: var(--text);
+        background: linear-gradient(180deg, #fbf8f2 0%, var(--bg) 100%);
+      }
+      main {
+        max-width: 820px;
+        margin: 0 auto;
+        padding: 2.5rem 1.25rem 4rem;
+      }
+      article {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 1.5rem;
+      }
+      h1 {
+        margin-top: 0;
+        font-size: clamp(2rem, 4vw, 3rem);
+        line-height: 1.05;
+      }
+      .meta {
+        color: var(--muted);
+        margin-bottom: 1.2rem;
+      }
+      .links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+        margin-bottom: 1.5rem;
+      }
+      .links a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+      .summary {
+        border-left: 4px solid var(--border);
+        padding-left: 1rem;
+        color: var(--muted);
+        margin-bottom: 1.5rem;
+      }
+      img {
+        max-width: 100%;
+        height: auto;
+      }
+      pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      a {
+        color: var(--accent);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <article>
+        <h1>API design note: Avoiding the mutex trap</h1>
+        <div class="meta">The Old New Thing 2026-12-07T15:00:00Z</div>
+        <div class="links">
+          <a href="https://devblogs.microsoft.com/oldnewthing/20261207-00/?p=112931/">Original article</a>
+          <a href="https://ThinkPeace.github.io/rss-cache/archive/articles/devblogs-microsoft-com-oldnewthing/devblogs-microsoft-com-oldnewthing-40b0b8b32a4fd2eb.json">Archive JSON</a>
+          <a href="https://ThinkPeace.github.io/rss-cache/">rss-cache home</a>
+        </div>
+        <div class="summary">Avoid giving important information to someone who can&#x27;t do anything about it. The post API design note: Avoiding the mutex trap appeared first on The Old New Thing .</div>
+        <div class="content">
+          <p>While reviewing some new proposed APIs, I noted that one of them fell into what I&#8217;m going to call <i>the mutex trap</i>.</p>
+<p>The design was that when you called <code>GetOrCreateItem(name)</code>, it returned the item with that name, creating one if necessary. But there is a catch: If the item is corrupted, then the system recovers as much as it can from the corrupted item but notes that it may have lost some data.</p>
+<p>The return value from <code>GetOrCreateItem</code> is the item that was obtained, and a value that tells you whether it was freshly created, pre-existing, or recovered from corruption. And only the call that performed the recovery from corruption returned the &#8220;recovered from corruption&#8221; enum. Because once it has been recovered from corruption, it isn&#8217;t corrupted any more, so the next time you obtain the item, it will be reported as fine and uncorrupted.</p>
+<p>The intention was that if you get &#8220;recovered from corruption&#8221;, then you go into a recovery mode where you rebuild the item. These items were intended to be a reflection of other data your program already had, so you can just rebuild the items from your program&#8217;s own data store.</p>
+<p>I noted that the code that receives the &#8220;recovered from corruption&#8221; code may not be the code that has the power to do anything about it.</p>
+<p>For example, you have one part of the program that performs searches, and it queries the database and is given an item that was recovered from corruption, the search component doesn&#8217;t know how to fix the corrupted item. All it can do is search.</p>
+<p>It&#8217;s like delivering a legal notice by knocking on the business&#8217;s front door and giving the note to whoever answers. Even if the person who answers the door is just the custodian. The important message is being delivered to somebody who can&#8217;t do anything about it.</p>
+<p>I call this &#8220;the mutex problem&#8221; because Win32 kernel mutexes suffer from the same issue. If a mutex is abandoned, then the next person to acquire it receives a special code, <code>WAIT_<wbr />ABANDONED</code>, to mean that the previous owner of the mutex crashed, so the data that the mutex protects might be corrupted. But you receive that code only once, because your successful acquisition of the mutex means that you are the new &#8220;previous owner&#8221; of the mutex. Unfortunately, it&#8217;s possible that the function that receives this special code doesn&#8217;t know how to repair the possibly-corrupted data, nor does it know how to inform the function that <i>does</i> know how to repair the data that it needs to do it.</p>
+<p>I suggested that the &#8220;recovered from corruption&#8221; state be a property of the item and remain sticky until explicitly reset. That way, if the search code encounters an item with the &#8220;recovered from corruption&#8221; flag set, it knows that the results may be incomplete. And the code that knows how to repair the item can observe the flag, and it can reset it when the repair is complete.</p>
+<p>The post <a href="https://devblogs.microsoft.com/oldnewthing/20261207-00/?p=112931/">API design note: Avoiding the mutex trap</a> appeared first on <a href="https://devblogs.microsoft.com/oldnewthing">The Old New Thing</a>.</p>
+        </div>
+      </article>
+    </main>
+  </body>
+</html>
