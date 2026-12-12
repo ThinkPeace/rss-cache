@@ -1,0 +1,903 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Looking at IR is good, actually | rss-cache archive</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f2ea;
+        --card: #fffdfa;
+        --text: #1f2933;
+        --muted: #52606d;
+        --border: #d9cbb8;
+        --accent: #b05a33;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+        color: var(--text);
+        background: linear-gradient(180deg, #fbf8f2 0%, var(--bg) 100%);
+      }
+      main {
+        max-width: 820px;
+        margin: 0 auto;
+        padding: 2.5rem 1.25rem 4rem;
+      }
+      article {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 1.5rem;
+      }
+      h1 {
+        margin-top: 0;
+        font-size: clamp(2rem, 4vw, 3rem);
+        line-height: 1.05;
+      }
+      .meta {
+        color: var(--muted);
+        margin-bottom: 1.2rem;
+      }
+      .links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+        margin-bottom: 1.5rem;
+      }
+      .links a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+      .summary {
+        border-left: 4px solid var(--border);
+        padding-left: 1rem;
+        color: var(--muted);
+        margin-bottom: 1.5rem;
+      }
+      img {
+        max-width: 100%;
+        height: auto;
+      }
+      pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      a {
+        color: var(--accent);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <article>
+        <h1>Looking at IR is good, actually</h1>
+        <div class="meta">Max Bernstein&#x27;s Blog 2026-12-11T00:00:00Z</div>
+        <div class="links">
+          <a href="https://bernsteinbear.com/blog/looking-at-ir-is-good-actually/?utm_source=rss">Original article</a>
+          <a href="https://ThinkPeace.github.io/rss-cache/archive/articles/bernsteinbear-com/bernsteinbear-com-2624cf04d3b22c07.json">Archive JSON</a>
+          <a href="https://ThinkPeace.github.io/rss-cache/">rss-cache home</a>
+        </div>
+        <div class="summary">Originally published on Rails At Scale . Pencils up! We were looking at some squirrelly code in our moribund Ruby monolith when we noticed a PR that added some code that looked like this: def do_a_thing ( x ) if true . equal? ( x ) do_something else do_something_else_idk end end Now, true.equal?(x) is not normally considered idiomatic Ruby code. People typi…</div>
+        <div class="content">
+          <p><em>Originally published on <a href="https://railsatscale.com/2026-12-11-looking-at-ir-is-good-actually/">Rails At Scale</a>.</em></p>
+
+<p>Pencils up!</p>
+
+<p>We were looking at some squirrelly code in our moribund Ruby monolith when we
+noticed a PR that added some code that looked like this:</p>
+
+<div class="language-ruby highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">def</span> <span class="nf">do_a_thing</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
+  <span class="k">if</span> <span class="kp">true</span><span class="p">.</span><span class="nf">equal?</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
+    <span class="n">do_something</span>
+  <span class="k">else</span>
+    <span class="n">do_something_else_idk</span>
+  <span class="k">end</span>
+<span class="k">end</span>
+</code></pre></div></div>
+
+<p>Now, <code class="language-plaintext highlighter-rouge">true.equal?(x)</code> is not normally considered idiomatic Ruby code. People
+typically do <code class="language-plaintext highlighter-rouge">if x</code>, or <code class="language-plaintext highlighter-rouge">if true == x</code> if they really care that the thing is
+<code class="language-plaintext highlighter-rouge">true</code> and not some other truthy object.</p>
+
+<p>This kicked off a discussion on the Ruby and Rails chat about how we shouldn’t
+really be writing <code class="language-plaintext highlighter-rouge">true.equal?(x)</code>, and, furthermore, it’s <em>obviously</em> slower than either <code class="language-plaintext highlighter-rouge">if x</code>
+or <code class="language-plaintext highlighter-rouge">if true == x</code>, right?</p>
+
+<p>Having become acquainted with <a href="https://railsatscale.com/authors/john-hawthorn/">John Hawthorn</a>’s <a href="https://github.com/jhawthorn/ips">IPS</a> gem, Max decided to
+benchmark and let the <a href="https://www.youtube.com/watch?v=fb-F5TxKwUI">computahh</a> figure it out across the interpreter, YJIT,
+and ZJIT.</p>
+
+<p>Interpreter:</p>
+
+<div class="language-plaintext highlighter-rouge"><div class="highlight"><pre class="highlight"><code>Calculating -------------------------------------
+true.equal?(value) [interp, true]     34.237M (± 2.5%) i/s   (29.21 ns/i) -    174.123M in   5.085763s
+     true == value [interp, true]     37.632M (± 1.9%) i/s   (26.57 ns/i) -    190.309M in   5.057163s
+          if value [interp, true]     46.942M (± 2.2%) i/s   (21.30 ns/i) -    237.129M in   5.051493s
+
+Comparison:
+          if value [interp, true]: 46942410.1 i/s
+     true == value [interp, true]: 37631553.5 i/s - 1.25x  slower
+true.equal?(value) [interp, true]: 34237326.4 i/s - 1.37x  slower
+</code></pre></div></div>
+
+<p>YJIT:</p>
+
+<div class="language-plaintext highlighter-rouge"><div class="highlight"><pre class="highlight"><code>Calculating -------------------------------------
+true.equal?(value) [yjit, true]    859.468M (± 2.9%) i/s    (1.16 ns/i) -      4.299B in   5.002121s
+     true == value [yjit, true]    391.836M (± 0.9%) i/s    (2.55 ns/i) -      1.963B in   5.009499s
+          if value [yjit, true]      1.032B (± 2.0%) i/s    (0.97 ns/i) -      5.159B in   4.999870s
+
+Comparison:
+          if value [yjit, true]: 1031764896.9 i/s
+true.equal?(value) [yjit, true]: 859468417.5 i/s - 1.20x  slower
+     true == value [yjit, true]: 391836437.1 i/s - 2.63x  slower
+</code></pre></div></div>
+
+<p>ZJIT:</p>
+
+<div class="language-plaintext highlighter-rouge"><div class="highlight"><pre class="highlight"><code>Calculating -------------------------------------
+true.equal?(value) [zjit, true]    836.710M (± 4.8%) i/s    (1.20 ns/i) -      4.185B in   5.001430s
+     true == value [zjit, true]    971.149M (± 4.0%) i/s    (1.03 ns/i) -      4.858B in   5.002704s
+          if value [zjit, true]      1.001B (± 3.5%) i/s    (1.00 ns/i) -      5.007B in   5.001521s
+
+Comparison:
+          if value [zjit, true]: 1001051448.1 i/s
+     true == value [zjit, true]: 971148753.0 i/s - same-ish: difference falls within error
+true.equal?(value) [zjit, true]: 836709806.0 i/s - 1.20x  slower
+</code></pre></div></div>
+
+<p>There are up to three surprising things in here, depending on your level of
+familiarity with the CRuby VM’s internals.</p>
+
+<p><strong>First,</strong> that on the interpreter, <code class="language-plaintext highlighter-rouge">true == value</code> is faster than
+<code class="language-plaintext highlighter-rouge">true.equal?(value)</code>! That’s weird. Depending on how much you know about Ruby
+semantics, you might know that <code class="language-plaintext highlighter-rouge">equal?</code> is meant to be a “pointer
+check”—comparing object identity—whereas <code class="language-plaintext highlighter-rouge">==</code> is meant to be the more
+overridable deep-equality operation. And both are normal methods.
+And deep equality should be slower than checking two pointers.</p>
+
+<p>Let’s look to the bytecode for clues. Here is some Ruby code for two methods,
+<code class="language-plaintext highlighter-rouge">eq</code> and <code class="language-plaintext highlighter-rouge">dot_equal_p</code>, which use <code class="language-plaintext highlighter-rouge">==</code> and <code class="language-plaintext highlighter-rouge">equal?</code>, respectively.</p>
+
+<div class="language-ruby highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">def</span> <span class="nf">eq</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="o">=</span> <span class="kp">true</span> <span class="o">==</span> <span class="n">x</span>
+
+<span class="k">def</span> <span class="nf">dot_equal_p</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="o">=</span> <span class="kp">true</span><span class="p">.</span><span class="nf">equal?</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
+</code></pre></div></div>
+
+<p>And here is the interpreter’s bytecode for the two methods:</p>
+
+<div class="language-plaintext highlighter-rouge"><div class="highlight"><pre class="highlight"><code>$ ruby --dump=insns ~/tmp/eq.rb
+... skipping the main method ...
+
+== disasm: #&lt;ISeq:eq@/Users/emacs/tmp/eq.rb:1 (1,0)-(1,21)&gt;
+local table (size: 1, argc: 1 [opts: 0, rest: -1, post: 0, block: -1, kw: -1@-1, kwrest: -1])
+[ 1] x@0&lt;Arg&gt;
+0000 putobject                              true                      (   1)[Ca]
+0002 getlocal_WC_0                          x@0
+0004 opt_eq                                 &lt;calldata!mid:==, argc:1, ARGS_SIMPLE&gt;[CcCr]
+0006 leave                                  [Re]
+
+== disasm: #&lt;ISeq:dot_equal_p@/Users/emacs/tmp/eq.rb:3 (3,0)-(3,35)&gt;
+local table (size: 1, argc: 1 [opts: 0, rest: -1, post: 0, block: -1, kw: -1@-1, kwrest: -1])
+[ 1] x@0&lt;Arg&gt;
+0000 putobject                              true                      (   3)[Ca]
+0002 getlocal_WC_0                          x@0
+0004 opt_send_without_block                 &lt;calldata!mid:equal?, argc:1, ARGS_SIMPLE&gt;
+0006 leave                                  [Re]
+$
+</code></pre></div></div>
+
+<p>There’s a bunch of metadata we don’t care about right now but the operative
+difference is that <code class="language-plaintext highlighter-rouge">eq</code> has this <code class="language-plaintext highlighter-rouge">opt_eq</code> opcode<sup id="fnref:opt-eq-history" role="doc-noteref"><a href="#fn:opt-eq-history" class="footnote" rel="footnote">1</a></sup> whereas
+<code class="language-plaintext highlighter-rouge">dot_equal_p</code> has <code class="language-plaintext highlighter-rouge">opt_send_without_block</code>.</p>
+
+<p>As discussed in the <a href="/blog/merge-zjit/#yarv">first ZJIT post</a>, these special interpreter opcodes come
+with a fast path that does not push a method call frame. In the case of
+<a href="https://github.com/ruby/ruby/blob/1d66e68010eb8cc3db5f724cb035f6d111d8171a/insns.def#L1479"><code class="language-plaintext highlighter-rouge">opt_eq</code></a>,
+it returns <code class="language-plaintext highlighter-rouge">true</code> or <code class="language-plaintext highlighter-rouge">false</code> pretty quickly via a circuitous path of C function
+calls and then continues on to the next opcode.</p>
+
+<p>If it <em>doesn’t</em> manage to execute its fast path, it is equivalent to trying
+again/re-dispatching as if the opcode were actually <code class="language-plaintext highlighter-rouge">opt_send_without_block</code>
+(<code class="language-plaintext highlighter-rouge">CALL_SIMPLE_METHOD</code>).</p>
+
+<div class="language-c highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="cm">/* optimized X==Y. */</span>
+<span class="n">DEFINE_INSN</span>
+<span class="nf">opt_eq</span>
+<span class="p">(</span><span class="n">CALL_DATA</span> <span class="n">cd</span><span class="p">)</span>
+<span class="p">(</span><span class="n">VALUE</span> <span class="n">recv</span><span class="p">,</span> <span class="n">VALUE</span> <span class="n">obj</span><span class="p">)</span>
+<span class="p">(</span><span class="n">VALUE</span> <span class="n">val</span><span class="p">)</span>
+<span class="c1">// attr bool zjit_profile = true;</span>
+<span class="p">{</span>
+    <span class="n">val</span> <span class="o">=</span> <span class="n">opt_equality</span><span class="p">(</span><span class="n">GET_CFP</span><span class="p">(),</span> <span class="n">recv</span><span class="p">,</span> <span class="n">obj</span><span class="p">,</span> <span class="n">cd</span><span class="p">);</span>
+
+    <span class="k">if</span> <span class="p">(</span><span class="n">UNDEF_P</span><span class="p">(</span><span class="n">val</span><span class="p">))</span> <span class="p">{</span>
+        <span class="n">CALL_SIMPLE_METHOD</span><span class="p">();</span>
+    <span class="p">}</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<!--
+
+```c
+static VALUE
+opt_equality(struct rb_control_frame_struct *reg_cfp, VALUE recv, VALUE obj, CALL_DATA cd)
+{
+    VM_ASSERT(reg_cfp != NULL);
+
+    VALUE val = opt_equality_specialized(recv, obj);
+    if (!UNDEF_P(val)) return val;
+
+    if (!vm_method_cfunc_is(reg_cfp, cd, recv, rb_obj_equal)) {
+        return Qundef;
+    }
+    else {
+        return RBOOL(recv == obj);
+    }
+}
+```
+
+```c
+static inline VALUE
+opt_equality_specialized(VALUE recv, VALUE obj)
+{
+    if (recv == obj) {
+        if (OP_UNREDEFINED_P(EQ, ANY)) {
+            // Two identical immediate VALUE are always equal
+            if (SPECIAL_CONST_P(recv)) {
+                return Qtrue;
+            }
+            return Qundef;
+        }
+        return Qundef;
+    }
+
+    return opt_equality_specialized_miss(recv, obj);
+}
+```
+
+```c
+static inline VALUE
+opt_equality_specialized_miss(VALUE recv, VALUE obj)
+{
+    RBIMPL_ASSERT_OR_ASSUME(recv != obj);
+    if (BASIC_OP_UNREDEFINED_P(BOP_EQ, ANY_REDEFINED_OP_FLAG)) {
+        if (recv == Qfalse) return Qfalse;
+        if (IMMEDIATE_P(recv)) {
+            // Numeric immediates can be equal to different VALUE via coercion.
+            if (FIXNUM_P(recv)) {
+                if (!SPECIAL_CONST_P(obj) || FLONUM_P(obj)) return Qundef;
+            }
+            else if (FLONUM_P(recv)) {
+                if (!SPECIAL_CONST_P(obj) || FIXNUM_P(obj)) return Qundef;
+
+            }
+            return Qfalse;
+        }
+        // ...
+    }
+    return Qundef;
+}
+```
+-->
+
+<p>This is in contrast to <code class="language-plaintext highlighter-rouge">equal?</code>, which has no such fast path in the
+interpreter (it’s much less common to see in Ruby code), and therefore pushes a
+full method frame. So that’s the explanation for surprising thing number one:
+<code class="language-plaintext highlighter-rouge">==</code> is faster than <code class="language-plaintext highlighter-rouge">.equal?</code> in the interpreter for a lot of common objects
+such as booleans, numbers, strings, and symbols.</p>
+
+<p>The Ruby team more or less expected this one.</p>
+
+<p><strong>Second,</strong> you may notice that the exact opposite thing is true under YJIT:
+<code class="language-plaintext highlighter-rouge">true == value</code> is <em>much slower</em> than <code class="language-plaintext highlighter-rouge">true.equal?(value)</code>. Much much slower
+than it should be.</p>
+
+<p>We say “should be” because the two methods are, unless some enterprising
+metaprogrammer decides otherwise, defined to do literally the exact same thing.
+If we take a look at the origin of these classes and methods in
+<a href="https://github.com/ruby/ruby/blob/47ae40a2c40bc933fcccd2cd4b2bd3c9a7423ef8/object.c#L4427"><code class="language-plaintext highlighter-rouge">object.c</code></a>,
+we will see that both <code class="language-plaintext highlighter-rouge">BasicObject#==</code> and <code class="language-plaintext highlighter-rouge">BasicObject#equal?</code> are defined to be
+<code class="language-plaintext highlighter-rouge">rb_obj_equal</code>. Same for <code class="language-plaintext highlighter-rouge">TrueClass</code>. And <code class="language-plaintext highlighter-rouge">rb_obj_equal</code> is that aforementioned
+pointer equality check.</p>
+
+<div class="language-c highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="c1">// BasicObject methods</span>
+<span class="n">rb_define_method</span><span class="p">(</span><span class="n">rb_cBasicObject</span><span class="p">,</span> <span class="s">"=="</span><span class="p">,</span> <span class="n">rb_obj_equal</span><span class="p">,</span> <span class="mi">1</span><span class="p">);</span>
+<span class="n">rb_define_method</span><span class="p">(</span><span class="n">rb_cBasicObject</span><span class="p">,</span> <span class="s">"equal?"</span><span class="p">,</span> <span class="n">rb_obj_equal</span><span class="p">,</span> <span class="mi">1</span><span class="p">);</span>
+
+<span class="c1">// Nothing consequential happens on the interstitial Object class</span>
+
+<span class="c1">// TrueClass methods:</span>
+<span class="c1">// * override #== but with the same function pointer</span>
+<span class="c1">// * inherit (via Object) #equal?</span>
+<span class="n">rb_define_method</span><span class="p">(</span><span class="n">rb_cTrueClass</span><span class="p">,</span> <span class="s">"=="</span><span class="p">,</span> <span class="n">rb_obj_equal</span><span class="p">,</span> <span class="mi">1</span><span class="p">);</span>
+
+<span class="c1">// ...</span>
+
+<span class="n">VALUE</span>
+<span class="nf">rb_obj_equal</span><span class="p">(</span><span class="n">VALUE</span> <span class="n">obj1</span><span class="p">,</span> <span class="n">VALUE</span> <span class="n">obj2</span><span class="p">)</span>
+<span class="p">{</span>
+    <span class="k">return</span> <span class="n">RBOOL</span><span class="p">(</span><span class="n">obj1</span> <span class="o">==</span> <span class="n">obj2</span><span class="p">);</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<p>But YJIT doesn’t generate code based on the literal C implementation of a
+method: YJIT, like almost all other JIT compilers<sup id="fnref:metajit" role="doc-noteref"><a href="#fn:metajit" class="footnote" rel="footnote">2</a></sup>, is a <em>second
+implementation</em> of the original semantics. So let us go look at the YJIT
+implementation of these semantics.</p>
+
+<p>Since the primary way to call an <code class="language-plaintext highlighter-rouge">==</code> method<sup id="fnref:ugh-send" role="doc-noteref"><a href="#fn:ugh-send" class="footnote" rel="footnote">3</a></sup> is via <code class="language-plaintext highlighter-rouge">a == b</code>, from
+which (as we saw previously) the bytecode compiler generates the <code class="language-plaintext highlighter-rouge">opt_eq</code> opcode,
+we should also go look at how YJIT implements <code class="language-plaintext highlighter-rouge">opt_eq</code>.</p>
+
+<p>Behold,
+<a href="https://github.com/ruby/ruby/blob/2dbfd76babfd5121c814f756d394ac561835051d/yjit/src/codegen.rs#L3814"><code class="language-plaintext highlighter-rouge">gen_opt_eq</code></a>.
+Much like its interpreter counterpart, it has a special fast-path and a
+fallback to a slower path.</p>
+
+<div class="language-rust highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">fn</span> <span class="nf">gen_opt_eq</span><span class="p">(</span>
+    <span class="n">jit</span><span class="p">:</span> <span class="o">&amp;</span><span class="k">mut</span> <span class="n">JITState</span><span class="p">,</span>
+    <span class="n">asm</span><span class="p">:</span> <span class="o">&amp;</span><span class="k">mut</span> <span class="n">Assembler</span><span class="p">,</span>
+<span class="p">)</span> <span class="k">-&gt;</span> <span class="nb">Option</span><span class="o">&lt;</span><span class="n">CodegenStatus</span><span class="o">&gt;</span> <span class="p">{</span>
+    <span class="k">let</span> <span class="n">specialized</span> <span class="o">=</span> <span class="k">match</span> <span class="nf">gen_equality_specialized</span><span class="p">(</span><span class="n">jit</span><span class="p">,</span> <span class="n">asm</span><span class="p">,</span> <span class="k">true</span><span class="p">)</span> <span class="p">{</span>
+        <span class="nf">Some</span><span class="p">(</span><span class="n">specialized</span><span class="p">)</span> <span class="k">=&gt;</span> <span class="n">specialized</span><span class="p">,</span>
+        <span class="nb">None</span> <span class="k">=&gt;</span> <span class="c1">// ...</span>
+    <span class="p">};</span>
+
+    <span class="k">if</span> <span class="n">specialized</span> <span class="p">{</span>
+        <span class="nf">jump_to_next_insn</span><span class="p">(</span><span class="n">jit</span><span class="p">,</span> <span class="n">asm</span><span class="p">)</span>
+    <span class="p">}</span> <span class="k">else</span> <span class="p">{</span>
+        <span class="nf">gen_opt_send_without_block</span><span class="p">(</span><span class="n">jit</span><span class="p">,</span> <span class="n">asm</span><span class="p">)</span>
+    <span class="p">}</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<p>If we then go look at
+<a href="https://github.com/ruby/ruby/blob/2dbfd76babfd5121c814f756d394ac561835051d/yjit/src/codegen.rs#L3706"><code class="language-plaintext highlighter-rouge">gen_equality_specialized</code></a>,
+we can see that it has two compile-time fast paths: comparing two fixnums and
+comparing two strings. Everything else falls back (returns <code class="language-plaintext highlighter-rouge">false</code>) to
+<code class="language-plaintext highlighter-rouge">gen_opt_send_without_block</code>.</p>
+
+<div class="language-rust highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">fn</span> <span class="nf">gen_equality_specialized</span><span class="p">(</span>
+    <span class="n">jit</span><span class="p">:</span> <span class="o">&amp;</span><span class="k">mut</span> <span class="n">JITState</span><span class="p">,</span>
+    <span class="n">asm</span><span class="p">:</span> <span class="o">&amp;</span><span class="k">mut</span> <span class="n">Assembler</span><span class="p">,</span>
+    <span class="n">gen_eq</span><span class="p">:</span> <span class="nb">bool</span><span class="p">,</span>
+<span class="p">)</span> <span class="k">-&gt;</span> <span class="nb">Option</span><span class="o">&lt;</span><span class="nb">bool</span><span class="o">&gt;</span> <span class="p">{</span>
+    <span class="k">let</span> <span class="n">a_opnd</span> <span class="o">=</span> <span class="n">asm</span><span class="nf">.stack_opnd</span><span class="p">(</span><span class="mi">1</span><span class="p">);</span>
+    <span class="k">let</span> <span class="n">b_opnd</span> <span class="o">=</span> <span class="n">asm</span><span class="nf">.stack_opnd</span><span class="p">(</span><span class="mi">0</span><span class="p">);</span>
+
+    <span class="k">let</span> <span class="n">two_fixnums</span> <span class="o">=</span> <span class="k">match</span> <span class="n">asm</span><span class="py">.ctx</span><span class="nf">.two_fixnums_on_stack</span><span class="p">(</span><span class="n">jit</span><span class="p">)</span> <span class="p">{</span>
+        <span class="nf">Some</span><span class="p">(</span><span class="n">two_fixnums</span><span class="p">)</span> <span class="k">=&gt;</span> <span class="n">two_fixnums</span><span class="p">,</span>
+        <span class="nb">None</span> <span class="k">=&gt;</span> <span class="k">return</span> <span class="nb">None</span><span class="p">,</span>
+    <span class="p">};</span>
+
+    <span class="k">if</span> <span class="n">two_fixnums</span> <span class="p">{</span>
+        <span class="c1">// ...</span>
+    <span class="p">}</span>
+
+    <span class="k">if</span> <span class="o">!</span><span class="n">jit</span><span class="nf">.at_compile_target</span><span class="p">()</span> <span class="p">{</span>
+        <span class="k">return</span> <span class="nb">None</span><span class="p">;</span>
+    <span class="p">}</span>
+    <span class="k">let</span> <span class="n">comptime_a</span> <span class="o">=</span> <span class="n">jit</span><span class="nf">.peek_at_stack</span><span class="p">(</span><span class="o">&amp;</span><span class="n">asm</span><span class="py">.ctx</span><span class="p">,</span> <span class="mi">1</span><span class="p">);</span>
+    <span class="k">let</span> <span class="n">comptime_b</span> <span class="o">=</span> <span class="n">jit</span><span class="nf">.peek_at_stack</span><span class="p">(</span><span class="o">&amp;</span><span class="n">asm</span><span class="py">.ctx</span><span class="p">,</span> <span class="mi">0</span><span class="p">);</span>
+
+    <span class="k">if</span> <span class="k">unsafe</span> <span class="p">{</span> <span class="n">comptime_a</span><span class="nf">.class_of</span><span class="p">()</span> <span class="o">==</span> <span class="n">rb_cString</span> <span class="o">&amp;&amp;</span> <span class="n">comptime_b</span><span class="nf">.class_of</span><span class="p">()</span> <span class="o">==</span> <span class="n">rb_cString</span> <span class="p">}</span> <span class="p">{</span>
+        <span class="c1">// ...</span>
+    <span class="p">}</span> <span class="k">else</span> <span class="p">{</span>
+        <span class="nf">Some</span><span class="p">(</span><span class="k">false</span><span class="p">)</span>
+    <span class="p">}</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<p>So we then go look at
+<a href="https://github.com/ruby/ruby/blob/bb418d10b9277579ff1675fee292c192f76968e3/yjit/src/codegen.rs#L9671"><code class="language-plaintext highlighter-rouge">gen_opt_send_without_block</code></a>,
+which, as you might imagine, implements the <code class="language-plaintext highlighter-rouge">opt_send_without_block</code> opcode.
+This one is mostly a wrapper that also supports doing a fully dynamic method
+invocation in rare cases:</p>
+
+<div class="language-rust highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">fn</span> <span class="nf">gen_opt_send_without_block</span><span class="p">(</span>
+    <span class="n">jit</span><span class="p">:</span> <span class="o">&amp;</span><span class="k">mut</span> <span class="n">JITState</span><span class="p">,</span>
+    <span class="n">asm</span><span class="p">:</span> <span class="o">&amp;</span><span class="k">mut</span> <span class="n">Assembler</span><span class="p">,</span>
+<span class="p">)</span> <span class="k">-&gt;</span> <span class="nb">Option</span><span class="o">&lt;</span><span class="n">CodegenStatus</span><span class="o">&gt;</span> <span class="p">{</span>
+    <span class="c1">// Generate specialized code if possible</span>
+    <span class="k">let</span> <span class="n">cd</span> <span class="o">=</span> <span class="n">jit</span><span class="nf">.get_arg</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="nf">.as_ptr</span><span class="p">();</span>
+    <span class="k">if</span> <span class="k">let</span> <span class="nf">Some</span><span class="p">(</span><span class="n">status</span><span class="p">)</span> <span class="o">=</span> <span class="nd">perf_call!</span> <span class="p">{</span> <span class="nf">gen_send_general</span><span class="p">(</span><span class="n">jit</span><span class="p">,</span> <span class="n">asm</span><span class="p">,</span> <span class="n">cd</span><span class="p">,</span> <span class="nb">None</span><span class="p">)</span> <span class="p">}</span> <span class="p">{</span>
+        <span class="k">return</span> <span class="nf">Some</span><span class="p">(</span><span class="n">status</span><span class="p">);</span>
+    <span class="p">}</span>
+    <span class="c1">// ...rare dynamic method lookup fallback...</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<p>And
+<a href="https://github.com/ruby/ruby/blob/2dbfd76babfd5121c814f756d394ac561835051d/yjit/src/codegen.rs#L9174"><code class="language-plaintext highlighter-rouge">gen_send_general</code></a>
+is where a lot of the magic happens. This implements the full method lookup and
+dispatch logic of the VM. It is a huge function that, for this blog post, we
+have significantly trimmed. The important part is that it handles a bunch of
+different kinds of methods (Ruby code, <code class="language-plaintext highlighter-rouge">attr_reader</code>) as well as our current
+object of interest, C functions.</p>
+
+<div class="language-rust highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">fn</span> <span class="nf">gen_send_general</span><span class="p">(</span>
+    <span class="n">jit</span><span class="p">:</span> <span class="o">&amp;</span><span class="k">mut</span> <span class="n">JITState</span><span class="p">,</span>
+    <span class="n">asm</span><span class="p">:</span> <span class="o">&amp;</span><span class="k">mut</span> <span class="n">Assembler</span><span class="p">,</span>
+    <span class="n">cd</span><span class="p">:</span> <span class="o">*</span><span class="k">const</span> <span class="n">rb_call_data</span><span class="p">,</span>
+    <span class="n">block</span><span class="p">:</span> <span class="nb">Option</span><span class="o">&lt;</span><span class="n">BlockHandler</span><span class="o">&gt;</span><span class="p">,</span>
+<span class="p">)</span> <span class="k">-&gt;</span> <span class="nb">Option</span><span class="o">&lt;</span><span class="n">CodegenStatus</span><span class="o">&gt;</span> <span class="p">{</span>
+    <span class="c1">// * Guard that the class has not changed</span>
+    <span class="c1">// * Lookup the method</span>
+    <span class="c1">// * Check method visibility (public, private, protected)</span>
+    <span class="c1">// * Add an assumption that nobody has overridden the method</span>
+    <span class="c1">// * If it's a C function, call gen_send_cfunc</span>
+    <span class="k">match</span> <span class="n">def_type</span> <span class="p">{</span>
+        <span class="c1">// ...</span>
+        <span class="n">VM_METHOD_TYPE_CFUNC</span> <span class="k">=&gt;</span> <span class="p">{</span>
+            <span class="k">return</span> <span class="nd">perf_call!</span> <span class="p">{</span> <span class="nf">gen_send_cfunc</span><span class="p">(</span>
+                <span class="n">jit</span><span class="p">,</span>
+                <span class="n">asm</span><span class="p">,</span>
+                <span class="n">ci</span><span class="p">,</span>
+                <span class="n">cme</span><span class="p">,</span>
+                <span class="n">block</span><span class="p">,</span>
+                <span class="nf">Some</span><span class="p">(</span><span class="n">comptime_recv_klass</span><span class="p">),</span>
+                <span class="n">flags</span><span class="p">,</span>
+                <span class="n">argc</span><span class="p">,</span>
+            <span class="p">)</span> <span class="p">};</span>
+        <span class="p">}</span>
+        <span class="c1">// ...</span>
+    <span class="p">}</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<p>Finally,
+<a href="https://github.com/ruby/ruby/blob/2dbfd76babfd5121c814f756d394ac561835051d/yjit/src/codegen.rs#L6918"><code class="language-plaintext highlighter-rouge">gen_send_cfunc</code></a>
+looks up and executes specialized code generation fast paths, which we will talk
+about in a moment.</p>
+
+<div class="language-rust highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">fn</span> <span class="nf">gen_send_cfunc</span><span class="p">(</span>
+<span class="c1">// ...</span>
+<span class="p">)</span> <span class="k">-&gt;</span> <span class="nb">Option</span><span class="o">&lt;</span><span class="n">CodegenStatus</span><span class="o">&gt;</span> <span class="p">{</span>
+    <span class="c1">// ...do a bunch of argument processing...</span>
+    <span class="c1">// Delegate to codegen for C methods if we have it and the callsite is simple enough.</span>
+    <span class="k">if</span> <span class="n">kw_arg</span><span class="nf">.is_null</span><span class="p">()</span> <span class="o">&amp;&amp;</span>
+            <span class="o">!</span><span class="n">kw_splat</span> <span class="o">&amp;&amp;</span>
+            <span class="n">flags</span> <span class="o">&amp;</span> <span class="n">VM_CALL_OPT_SEND</span> <span class="o">==</span> <span class="mi">0</span> <span class="o">&amp;&amp;</span>
+            <span class="n">flags</span> <span class="o">&amp;</span> <span class="n">VM_CALL_ARGS_SPLAT</span> <span class="o">==</span> <span class="mi">0</span> <span class="o">&amp;&amp;</span>
+            <span class="n">flags</span> <span class="o">&amp;</span> <span class="n">VM_CALL_ARGS_BLOCKARG</span> <span class="o">==</span> <span class="mi">0</span> <span class="o">&amp;&amp;</span>
+            <span class="p">(</span><span class="n">cfunc_argc</span> <span class="o">==</span> <span class="o">-</span><span class="mi">1</span> <span class="p">||</span> <span class="n">argc</span> <span class="o">==</span> <span class="n">cfunc_argc</span><span class="p">)</span> <span class="p">{</span>
+        <span class="k">let</span> <span class="n">expected_stack_after</span> <span class="o">=</span> <span class="n">asm</span><span class="py">.ctx</span><span class="nf">.get_stack_size</span><span class="p">()</span> <span class="k">as</span> <span class="nb">i32</span> <span class="o">-</span> <span class="n">argc</span><span class="p">;</span>
+        <span class="k">if</span> <span class="k">let</span> <span class="nf">Some</span><span class="p">(</span><span class="n">known_cfunc_codegen</span><span class="p">)</span> <span class="o">=</span> <span class="nf">lookup_cfunc_codegen</span><span class="p">(</span><span class="k">unsafe</span> <span class="p">{</span> <span class="p">(</span><span class="o">*</span><span class="n">cme</span><span class="p">)</span><span class="py">.def</span> <span class="p">})</span> <span class="p">{</span>
+            <span class="c1">// We don't push a frame for specialized cfunc codegen, so the generated code must be leaf.</span>
+            <span class="c1">// However, the interpreter doesn't push a frame on opt_* instruction either, so we allow</span>
+            <span class="c1">// non-sendish instructions to break this rule as an exception.</span>
+            <span class="k">let</span> <span class="n">cfunc_codegen</span> <span class="o">=</span> <span class="k">if</span> <span class="n">jit</span><span class="nf">.is_sendish</span><span class="p">()</span> <span class="p">{</span>
+                <span class="n">asm</span><span class="nf">.with_leaf_ccall</span><span class="p">(|</span><span class="n">asm</span><span class="p">|</span>
+                    <span class="nd">perf_call!</span><span class="p">(</span><span class="s">"gen_send_cfunc: "</span><span class="p">,</span> <span class="nf">known_cfunc_codegen</span><span class="p">(</span><span class="n">jit</span><span class="p">,</span> <span class="n">asm</span><span class="p">,</span> <span class="n">ci</span><span class="p">,</span> <span class="n">cme</span><span class="p">,</span> <span class="n">block</span><span class="p">,</span> <span class="n">argc</span><span class="p">,</span> <span class="n">recv_known_class</span><span class="p">))</span>
+                <span class="p">)</span>
+            <span class="p">}</span> <span class="k">else</span> <span class="p">{</span>
+                <span class="nd">perf_call!</span><span class="p">(</span><span class="s">"gen_send_cfunc: "</span><span class="p">,</span> <span class="nf">known_cfunc_codegen</span><span class="p">(</span><span class="n">jit</span><span class="p">,</span> <span class="n">asm</span><span class="p">,</span> <span class="n">ci</span><span class="p">,</span> <span class="n">cme</span><span class="p">,</span> <span class="n">block</span><span class="p">,</span> <span class="n">argc</span><span class="p">,</span> <span class="n">recv_known_class</span><span class="p">))</span>
+            <span class="p">};</span>
+
+            <span class="k">if</span> <span class="n">cfunc_codegen</span> <span class="p">{</span>
+                <span class="nd">assert_eq!</span><span class="p">(</span><span class="n">expected_stack_after</span><span class="p">,</span> <span class="n">asm</span><span class="py">.ctx</span><span class="nf">.get_stack_size</span><span class="p">()</span> <span class="k">as</span> <span class="nb">i32</span><span class="p">);</span>
+                <span class="nf">gen_counter_incr</span><span class="p">(</span><span class="n">jit</span><span class="p">,</span> <span class="n">asm</span><span class="p">,</span> <span class="nn">Counter</span><span class="p">::</span><span class="n">num_send_cfunc_inline</span><span class="p">);</span>
+                <span class="c1">// cfunc codegen generated code. Terminate the block so</span>
+                <span class="c1">// there isn't multiple calls in the same block.</span>
+                <span class="k">return</span> <span class="nf">jump_to_next_insn</span><span class="p">(</span><span class="n">jit</span><span class="p">,</span> <span class="n">asm</span><span class="p">);</span>
+            <span class="p">}</span>
+        <span class="p">}</span>
+    <span class="p">}</span>
+    <span class="c1">// ...</span>
+    <span class="c1">// Fall back to the normal path for calling arbitrary C methods</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<p>If it didn’t find such a codegen function, then it does a much slower dispatch
+to the C function, including a bunch of argument marshaling logic, opening a
+frame, checking for stack overflow, posting a picture of your dog on the
+internet, and finally returning.</p>
+
+<p>But let’s hope we get one of these fast paths. What do they look like?</p>
+
+<!--
+https://github.com/ruby/ruby/blob/2dbfd76babfd5121c814f756d394ac561835051d/yjit/src/codegen.rs#L6725
+-->
+
+<p>In
+<a href="https://github.com/ruby/ruby/blob/1d66e68010eb8cc3db5f724cb035f6d111d8171a/yjit/src/codegen.rs#L11042"><code class="language-plaintext highlighter-rouge">yjit/src/codegen.rs</code></a>
+we find some very similar looking code that registers JIT code generators for
+<code class="language-plaintext highlighter-rouge">BasicObject#==</code> and <code class="language-plaintext highlighter-rouge">BasicObject#equal?</code>. They have—as might be
+expected—the same handler, the aptly named
+<a href="https://github.com/ruby/ruby/blob/2dbfd76babfd5121c814f756d394ac561835051d/yjit/src/codegen.rs#L5406"><code class="language-plaintext highlighter-rouge">jit_rb_obj_equal</code></a>.
+This generates some very fast code for <code class="language-plaintext highlighter-rouge">BasicObject#==</code>, <code class="language-plaintext highlighter-rouge">BasicObject#equal?</code>,
+and <code class="language-plaintext highlighter-rouge">TrueClass#equal?</code>.</p>
+
+<div class="language-rust highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nf">reg_method_codegen</span><span class="p">(</span><span class="n">rb_cBasicObject</span><span class="p">,</span> <span class="s">"=="</span><span class="p">,</span> <span class="n">jit_rb_obj_equal</span><span class="p">);</span>
+<span class="nf">reg_method_codegen</span><span class="p">(</span><span class="n">rb_cBasicObject</span><span class="p">,</span> <span class="s">"equal?"</span><span class="p">,</span> <span class="n">jit_rb_obj_equal</span><span class="p">);</span>
+<span class="c1">// Implicitly covered, since it's inherited: TrueClass#equal?</span>
+</code></pre></div></div>
+
+<p>But this doesn’t help <code class="language-plaintext highlighter-rouge">TrueClass#==</code>, because
+<a href="https://github.com/ruby/ruby/blob/992b948e258c803e61692de9f48e63e1f315ea92/yjit/src/codegen.rs#L11111"><code class="language-plaintext highlighter-rouge">reg_method_codegen</code></a>
+specializes based on the <em>method object</em>, not the underlying function pointer.
+As each <code class="language-plaintext highlighter-rouge">rb_define_method</code> makes its own callable method entry (CME), each CME
+needs its own <code class="language-plaintext highlighter-rouge">reg_method_codegen</code> call in YJIT.</p>
+
+<p>We started asking ourselves: so why is <code class="language-plaintext highlighter-rouge">TrueClass#==</code> missing from this list?
+Presumably, people care about this fast path because it’s implemented in the
+interpreter. Or, from another angle, why does <code class="language-plaintext highlighter-rouge">TrueClass#==</code> have its own
+specialized method entry in the first place? Let’s <code class="language-plaintext highlighter-rouge">git blame</code> it…</p>
+
+<p><em>…fascinating.</em> On October 17, 2026 Jean opened <a href="https://github.com/ruby/ruby/pull/19410">a
+PR</a> that optimized how we check for
+BOP redefinition in the <code class="language-plaintext highlighter-rouge">opt_equality</code> function we looked at earlier. The goal
+was to use a bitmask instead of a series of different bit tests.</p>
+
+<p>To get the nice bitmask, he added new BOPs for each of <code class="language-plaintext highlighter-rouge">TrueClass#==</code>,
+<code class="language-plaintext highlighter-rouge">FalseClass#==</code>, and <code class="language-plaintext highlighter-rouge">NilClass#==</code>. This required<sup id="fnref:bop-cme" role="doc-noteref"><a href="#fn:bop-cme" class="footnote" rel="footnote">4</a></sup> adding new method
+definitions for each, overriding the otherwise inherited <code class="language-plaintext highlighter-rouge">==</code> methods:</p>
+
+<div class="language-diff highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="gi">+rb_define_method(rb_cNilClass, "==", rb_obj_equal, 1);
++rb_define_method(rb_cTrueClass, "==", rb_obj_equal, 1);
++rb_define_method(rb_cFalseClass, "==", rb_obj_equal, 1);
+</span></code></pre></div></div>
+
+<p>As we discussed earlier, each <code class="language-plaintext highlighter-rouge">rb_define_method</code> call, despite pointing to the
+same underlying function pointer, makes a new CME… meaning YJIT no longer has
+fast path coverage for these methods.</p>
+
+<p>This is an <em>unexpectedly recent</em> regression! We literally found out about it
+while writing this post. Thankfully the fix is one line and it fully restores
+YJIT’s pre-October-17 performance:</p>
+
+<p>Benchmark:</p>
+
+<div class="language-ruby highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nb">require</span> <span class="s2">"benchmark/ips"</span>
+
+<span class="n">mode</span> <span class="o">=</span> <span class="no">ENV</span><span class="p">.</span><span class="nf">fetch</span><span class="p">(</span><span class="s2">"MODE"</span><span class="p">)</span>
+
+<span class="n">value</span> <span class="o">=</span> <span class="mi">1</span>
+<span class="nb">puts</span> <span class="s2">"=== value = </span><span class="si">#{</span><span class="n">value</span><span class="p">.</span><span class="nf">inspect</span><span class="si">}</span><span class="s2"> [</span><span class="si">#{</span><span class="n">mode</span><span class="si">}</span><span class="s2">]"</span>
+<span class="no">Benchmark</span><span class="p">.</span><span class="nf">ips</span> <span class="k">do</span> <span class="o">|</span><span class="n">x</span><span class="o">|</span>
+  <span class="n">x</span><span class="p">.</span><span class="nf">report</span><span class="p">(</span><span class="s2">"true.equal?(value) [</span><span class="si">#{</span><span class="n">mode</span><span class="si">}</span><span class="s2">, </span><span class="si">#{</span><span class="n">value</span><span class="p">.</span><span class="nf">inspect</span><span class="si">}</span><span class="s2">]"</span><span class="p">)</span> <span class="k">do</span> <span class="o">|</span><span class="n">times</span><span class="o">|</span>
+    <span class="n">v</span> <span class="o">=</span> <span class="n">value</span>
+    <span class="n">n</span> <span class="o">=</span> <span class="mi">0</span>
+    <span class="n">i</span> <span class="o">=</span> <span class="mi">0</span>
+    <span class="k">while</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">times</span>
+      <span class="n">n</span> <span class="o">+=</span> <span class="mi">1</span> <span class="k">if</span> <span class="kp">true</span><span class="p">.</span><span class="nf">equal?</span><span class="p">(</span><span class="n">v</span><span class="p">)</span>
+      <span class="n">i</span> <span class="o">+=</span> <span class="mi">1</span>
+    <span class="k">end</span>
+    <span class="n">n</span>
+  <span class="k">end</span>
+
+  <span class="n">x</span><span class="p">.</span><span class="nf">report</span><span class="p">(</span><span class="s2">"true == value [</span><span class="si">#{</span><span class="n">mode</span><span class="si">}</span><span class="s2">, </span><span class="si">#{</span><span class="n">value</span><span class="p">.</span><span class="nf">inspect</span><span class="si">}</span><span class="s2">]"</span><span class="p">)</span> <span class="k">do</span> <span class="o">|</span><span class="n">times</span><span class="o">|</span>
+    <span class="n">v</span> <span class="o">=</span> <span class="n">value</span>
+    <span class="n">n</span> <span class="o">=</span> <span class="mi">0</span>
+    <span class="n">i</span> <span class="o">=</span> <span class="mi">0</span>
+    <span class="k">while</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">times</span>
+      <span class="n">n</span> <span class="o">+=</span> <span class="mi">1</span> <span class="k">if</span> <span class="kp">true</span> <span class="o">==</span> <span class="n">v</span>
+      <span class="n">i</span> <span class="o">+=</span> <span class="mi">1</span>
+    <span class="k">end</span>
+    <span class="n">n</span>
+  <span class="k">end</span>
+
+  <span class="n">x</span><span class="p">.</span><span class="nf">report</span><span class="p">(</span><span class="s2">"if value [</span><span class="si">#{</span><span class="n">mode</span><span class="si">}</span><span class="s2">, </span><span class="si">#{</span><span class="n">value</span><span class="p">.</span><span class="nf">inspect</span><span class="si">}</span><span class="s2">]"</span><span class="p">)</span> <span class="k">do</span> <span class="o">|</span><span class="n">times</span><span class="o">|</span>
+    <span class="n">v</span> <span class="o">=</span> <span class="n">value</span>
+    <span class="n">n</span> <span class="o">=</span> <span class="mi">0</span>
+    <span class="n">i</span> <span class="o">=</span> <span class="mi">0</span>
+    <span class="k">while</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">times</span>
+      <span class="n">n</span> <span class="o">+=</span> <span class="mi">1</span> <span class="k">if</span> <span class="n">v</span>
+      <span class="n">i</span> <span class="o">+=</span> <span class="mi">1</span>
+    <span class="k">end</span>
+    <span class="n">n</span>
+  <span class="k">end</span>
+
+  <span class="n">x</span><span class="p">.</span><span class="nf">compare!</span>
+<span class="k">end</span>
+</code></pre></div></div>
+
+<p><a href="https://github.com/ruby/ruby/pull/20702">The fix PR</a> is small, three new
+method registrations, and it completely fixes performance. Now all three have
+equivalent performance on YJIT.</p>
+
+<!--
+Not introspectable: leads to perf difference not trackable in code change
+(unlike, say, HIR opt tests....)
+-->
+
+<p><strong>Third,</strong> and finally: on ZJIT, <code class="language-plaintext highlighter-rouge">true.equal?(value)</code> is slower than <code class="language-plaintext highlighter-rouge">true ==
+value</code> despite being implemented the same way. ZJIT’s strategy is even simpler
+than YJIT’s here:</p>
+
+<ul>
+  <li>treat all of the <code class="language-plaintext highlighter-rouge">opt_ABC</code> opcodes as normal <code class="language-plaintext highlighter-rouge">send</code>s and specialize them
+based on their eventual call targets</li>
+  <li>specialize well-known C methods on their underlying function pointers instead
+of their CMEs</li>
+</ul>
+
+<p>so this really surprised us.</p>
+
+<p>Here’s the <a href="https://github.com/ruby/ruby/blob/e102bffc969300308ec7c5f52d5694cbb88e97c3/zjit/src/cruby_methods.rs#L266">one
+annotation</a>:</p>
+
+<div class="language-rust highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="nd">annotate!</span><span class="p">(</span><span class="n">rb_cBasicObject</span><span class="p">,</span> <span class="s">"=="</span><span class="p">,</span> <span class="n">inline_basic_object_eq</span><span class="p">,</span> <span class="nn">types</span><span class="p">::</span><span class="n">BoolExact</span><span class="p">,</span> <span class="n">no_gc</span><span class="p">,</span> <span class="n">leaf</span><span class="p">,</span> <span class="n">elidable</span><span class="p">);</span>
+</code></pre></div></div>
+
+<p>and its <a href="https://github.com/ruby/ruby/blob/e102bffc969300308ec7c5f52d5694cbb88e97c3/zjit/src/cruby_methods.rs#L1076">high-level intermediate representation (HIR)
+handler</a>:</p>
+
+<div class="language-rust highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">fn</span> <span class="nf">inline_basic_object_eq</span><span class="p">(</span>
+  <span class="n">fun</span><span class="p">:</span> <span class="o">&amp;</span><span class="k">mut</span> <span class="nn">hir</span><span class="p">::</span><span class="n">Function</span><span class="p">,</span> <span class="n">block</span><span class="p">:</span> <span class="nn">hir</span><span class="p">::</span><span class="n">BlockId</span><span class="p">,</span> <span class="n">recv</span><span class="p">:</span> <span class="nn">hir</span><span class="p">::</span><span class="n">InsnId</span><span class="p">,</span>
+  <span class="n">args</span><span class="p">:</span> <span class="o">&amp;</span><span class="p">[</span><span class="nn">hir</span><span class="p">::</span><span class="n">InsnId</span><span class="p">],</span> <span class="n">_state</span><span class="p">:</span> <span class="nn">hir</span><span class="p">::</span><span class="n">InsnId</span><span class="p">)</span> <span class="k">-&gt;</span> <span class="nb">Option</span><span class="o">&lt;</span><span class="nn">hir</span><span class="p">::</span><span class="n">InsnId</span><span class="o">&gt;</span> <span class="p">{</span>
+    <span class="k">let</span> <span class="o">&amp;</span><span class="p">[</span><span class="n">other</span><span class="p">]</span> <span class="o">=</span> <span class="n">args</span> <span class="k">else</span> <span class="p">{</span> <span class="k">return</span> <span class="nb">None</span><span class="p">;</span> <span class="p">};</span>
+    <span class="k">let</span> <span class="n">c_result</span> <span class="o">=</span> <span class="n">fun</span><span class="nf">.push_insn</span><span class="p">(</span><span class="n">block</span><span class="p">,</span> <span class="nn">hir</span><span class="p">::</span><span class="nn">Insn</span><span class="p">::</span><span class="n">IsBitEqual</span> <span class="p">{</span> <span class="n">left</span><span class="p">:</span> <span class="n">recv</span><span class="p">,</span> <span class="n">right</span><span class="p">:</span> <span class="n">other</span> <span class="p">});</span>
+    <span class="k">let</span> <span class="n">result</span> <span class="o">=</span> <span class="n">fun</span><span class="nf">.push_insn</span><span class="p">(</span><span class="n">block</span><span class="p">,</span> <span class="nn">hir</span><span class="p">::</span><span class="nn">Insn</span><span class="p">::</span><span class="n">BoxBool</span> <span class="p">{</span> <span class="n">val</span><span class="p">:</span> <span class="n">c_result</span> <span class="p">});</span>
+    <span class="nf">Some</span><span class="p">(</span><span class="n">result</span><span class="p">)</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<p>The first thing you should do when debugging ZJIT performance is to look at the
+HIR, which is where all the optimization magic happens. We looked at the HIR
+for both <code class="language-plaintext highlighter-rouge">true == value</code> and <code class="language-plaintext highlighter-rouge">true.equal?(value)</code>. Here’s the code again, now
+with some calls to warm ZJIT up:</p>
+
+<div class="language-ruby highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">def</span> <span class="nf">eq</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="o">=</span> <span class="kp">true</span> <span class="o">==</span> <span class="n">x</span>
+
+<span class="k">def</span> <span class="nf">dot_equal_p</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="o">=</span> <span class="kp">true</span><span class="p">.</span><span class="nf">equal?</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
+
+<span class="n">eq</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">eq</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+
+<span class="n">dot_equal_p</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">dot_equal_p</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+</code></pre></div></div>
+
+<p>and here is the HIR:</p>
+
+<div class="language-plaintext highlighter-rouge"><div class="highlight"><pre class="highlight"><code>$ ~/Documents/code/ruby/build-dev/miniruby --zjit-dump-hir --zjit-call-threshold=2 ~/tmp/eq.rb
+Optimized HIR:
+fn eq@/Users/emacs/tmp/eq.rb:1:
+bb1():
+  EntryPoint interpreter
+  v1:BasicObject = LoadSelf
+  v2:CPtr = LoadSP
+  v3:BasicObject = LoadField v2, :x@-0x20
+  Jump bb3(v1, v3)
+bb2():
+  EntryPoint JIT(0)
+  v6:BasicObject = LoadArg :self@0
+  v7:BasicObject = LoadArg :x@1
+  Jump bb3(v6, v7)
+bb3(v9:BasicObject, v10:BasicObject):
+  v14:TrueClass = Const Value(true)
+  PatchPoint MethodRedefined(TrueClass@0x11aeb0c60, ==@0x8c, cme:0x11ae948f8)
+  v27:CBool = IsBitEqual v14, v10
+  v28:BoolExact = BoxBool v27
+  CheckInterrupts
+  Return v28
+
+Optimized HIR:
+fn dot_equal_p@/Users/emacs/tmp/eq.rb:3:
+bb1():
+  EntryPoint interpreter
+  v1:BasicObject = LoadSelf
+  v2:CPtr = LoadSP
+  v3:BasicObject = LoadField v2, :x@-0x20
+  Jump bb3(v1, v3)
+bb2():
+  EntryPoint JIT(0)
+  v6:BasicObject = LoadArg :self@0
+  v7:BasicObject = LoadArg :x@1
+  Jump bb3(v6, v7)
+bb3(v9:BasicObject, v10:BasicObject):
+  v14:TrueClass = Const Value(true)
+  PatchPoint MethodRedefined(TrueClass@0x11aeb0c60, equal?@0x10bf, cme:0x11ae92e90)
+  v28:CBool = IsBitEqual v14, v10
+  v29:BoolExact = BoxBool v28
+  PatchPoint NoEPEscape(dot_equal_p)
+  CheckInterrupts
+  Return v29
+$
+</code></pre></div></div>
+
+<p>You might notice that the two have nearly the same HIR: mostly wrappers around
+<code class="language-plaintext highlighter-rouge">IsBitEqual</code> and <code class="language-plaintext highlighter-rouge">BoxBool</code>. The difference between the two is <em>very subtle</em>,
+just a <code class="language-plaintext highlighter-rouge">PatchPoint NoEPEscape(dot_equal_p)</code>. This would not alone explain any
+performance difference; patchpoints generate at most a couple of nop
+instructions, which definitionally don’t do anything other than take up space.</p>
+
+<p>So we decided to actually look at the HIR for the benchmark code (lesson
+learned: always look at the actual HIR first) before minimizing. It’s a little
+bigger but still manageable. Here is the new Ruby code:</p>
+
+<div class="language-ruby highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">def</span> <span class="nf">test_eq</span><span class="p">(</span><span class="n">v</span><span class="p">)</span>
+  <span class="n">n</span> <span class="o">=</span> <span class="mi">0</span>
+  <span class="n">n</span> <span class="o">+=</span> <span class="mi">1</span> <span class="k">if</span> <span class="kp">true</span> <span class="o">==</span> <span class="n">v</span>
+<span class="k">end</span>
+
+<span class="k">def</span> <span class="nf">test_equal_p</span><span class="p">(</span><span class="n">v</span><span class="p">)</span>
+  <span class="n">n</span> <span class="o">=</span> <span class="mi">0</span>
+  <span class="n">n</span> <span class="o">+=</span> <span class="mi">1</span> <span class="k">if</span> <span class="kp">true</span><span class="p">.</span><span class="nf">equal?</span><span class="p">(</span><span class="n">v</span><span class="p">)</span>
+<span class="k">end</span>
+
+<span class="n">test_eq</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">test_eq</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+
+<span class="n">test_equal_p</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+<span class="n">test_equal_p</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+</code></pre></div></div>
+
+<p>Check out the <a href="/assets/html/zjit_iongraph_86749.html">iongraph viewer</a> and flip between the
+functions.</p>
+
+<p>If you either pick through the HIR manually (…don’t do that) or use something
+like <code class="language-plaintext highlighter-rouge">diff</code>, you will notice that there are, ignoring the minute differences,
+two real changes:</p>
+
+<ol>
+  <li><code class="language-plaintext highlighter-rouge">equal?</code> results in a <code class="language-plaintext highlighter-rouge">BoxBool</code>, and</li>
+  <li><code class="language-plaintext highlighter-rouge">equal?</code> results in that aforementioned <code class="language-plaintext highlighter-rouge">PatchPoint NoEPEscape</code>, which
+also explains the first difference<sup id="fnref:snapshot" role="doc-noteref"><a href="#fn:snapshot" class="footnote" rel="footnote">5</a></sup></li>
+</ol>
+
+<div class="language-diff highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="gd">-  PatchPoint MethodRedefined(TrueClass@0x104df0c00, ==@0x8c, cme:0x104dd48e8)
+-  v57:CBool = IsBitEqual v21, v12
+-  CondBranch v57, bb5(), bb4()
+</span><span class="gi">+  PatchPoint MethodRedefined(TrueClass@0x104df0c00, equal?@0x10bf, cme:0x104dd2e80)
++  v58:CBool = IsBitEqual v21, v12
++  v59:BoolExact = BoxBool v58
++  PatchPoint NoEPEscape(test_equal_p)
++  CondBranch v58, bb5(), bb4()
+</span></code></pre></div></div>
+
+<p>The PatchPoint is the head scratcher. We insert PatchPoints after every
+potentially effectful (non-<code class="language-plaintext highlighter-rouge">leaf</code>) operation so that we can pretend local
+variables are easy to compile<sup id="fnref:paper" role="doc-noteref"><a href="#fn:paper" class="footnote" rel="footnote">6</a></sup>. We <em>just</em> explained that we treat all
+these method-send-ish opcodes similarly… why should one have a PatchPoint but
+not the other?</p>
+
+<p>The answer lies in this <a href="https://github.com/ruby/ruby/blob/992b948e258c803e61692de9f48e63e1f315ea92/zjit/src/hir.rs#L11650-L11653">innocuous-looking
+line</a> of code in ZJIT’s HIR builder:</p>
+
+<div class="language-rust highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="c1">// Patch point right after the call rather than lazily at the next local access:</span>
+<span class="c1">// a lazy flag needs dataflow to be correct at merge points and can emit duplicates.</span>
+<span class="k">if</span> <span class="o">!</span><span class="n">ep_escaped</span> <span class="o">&amp;&amp;</span> <span class="o">!</span><span class="n">state</span><span class="py">.locals</span><span class="nf">.is_empty</span><span class="p">()</span> <span class="o">&amp;&amp;</span> <span class="n">insn_idx</span> <span class="o">&lt;</span> <span class="n">iseq_size</span>
+    <span class="o">&amp;&amp;</span> <span class="nf">invalidates_locals</span><span class="p">(</span><span class="n">opcode</span><span class="p">,</span> <span class="k">unsafe</span> <span class="p">{</span> <span class="n">pc</span><span class="nf">.offset</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span> <span class="p">})</span> <span class="p">{</span>
+    <span class="n">fun</span><span class="nf">.gen_post_send_no_ep_escape_patch_point</span><span class="p">(</span><span class="n">block</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">state</span><span class="p">,</span> <span class="n">insn_idx</span><span class="p">);</span>
+<span class="p">}</span>
+</code></pre></div></div>
+
+<p>We determine if a bytecode might invalidate our assumptions about local
+variables using this
+<a href="https://github.com/ruby/ruby/blob/992b948e258c803e61692de9f48e63e1f315ea92/zjit/src/hir.rs#L9698"><code class="language-plaintext highlighter-rouge">invalidates_locals</code></a>
+function. Ignoring all of the special cases for control-flow, which functions
+slightly differently in ZJIT than in the interpreter, we ultimately fall back
+to querying <code class="language-plaintext highlighter-rouge">insn_leaf</code>, which is this generated function that checks… you
+guessed it… the <code class="language-plaintext highlighter-rouge">leaf</code> attribute in the interpreter’s opcode handler.</p>
+
+<p>This is <em>yet another</em> one of those weird second (third!) implementation quirks.
+The interpreter comes with a <code class="language-plaintext highlighter-rouge">leaf</code> annotation that, in debug mode, checks that
+such instructions don’t modify the stack pointer. In the interpreter,
+<code class="language-plaintext highlighter-rouge">opt_send_without_block</code> is <em>not</em> leaf but <code class="language-plaintext highlighter-rouge">opt_eq</code> <em>is leaf</em>. Even though
+<code class="language-plaintext highlighter-rouge">opt_eq</code> can ultimately dispatch to arbitrary Ruby code, it does so by
+re-entering the <code class="language-plaintext highlighter-rouge">opt_send_without_block</code> handler via <code class="language-plaintext highlighter-rouge">CALL_SIMPLE_METHOD</code>:</p>
+
+<div class="language-c highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="cp">#define CALL_SIMPLE_METHOD() do { \
+    rb_snum_t insn_width = attr_width_opt_send_without_block(0); \
+    ADD_PC(-insn_width); \
+    DISPATCH_ORIGINAL_INSN(opt_send_without_block); \
+} while (0)
+</span></code></pre></div></div>
+
+<p>What a throwback to the beginning of the article!</p>
+
+<p>However, since ZJIT implements these <code class="language-plaintext highlighter-rouge">opt_eq</code> instructions <em>as if they were
+sends</em>, we have a bug: we don’t insert the appropriate bookkeeping around the
+optimized instructions. This leads to a very real local variable correctness
+problem. Here’s a small repro for that bug:</p>
+
+<div class="language-ruby highlighter-rouge"><div class="highlight"><pre class="highlight"><code><span class="k">class</span> <span class="nc">EvalEq</span>
+  <span class="k">alias</span> <span class="o">==</span> <span class="nb">eval</span>
+  <span class="kp">public</span> <span class="ss">:==</span>
+<span class="k">end</span>
+
+<span class="k">def</span> <span class="nf">test</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">)</span>
+  <span class="n">y</span> <span class="o">=</span> <span class="mi">1</span>
+  <span class="n">a</span> <span class="o">==</span> <span class="n">b</span>
+  <span class="n">y</span>
+<span class="k">end</span>
+
+<span class="mi">30</span><span class="p">.</span><span class="nf">times</span> <span class="p">{</span> <span class="nb">test</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">);</span> <span class="nb">test</span><span class="p">(</span><span class="s2">""</span><span class="p">,</span> <span class="s2">""</span><span class="p">)</span> <span class="p">}</span>
+<span class="nb">p</span> <span class="nb">test</span><span class="p">(</span><span class="no">EvalEq</span><span class="p">.</span><span class="nf">new</span><span class="p">,</span> <span class="s2">"y = 2"</span><span class="p">)</span> <span class="c1"># interpreter: 2, --zjit: 1</span>
+</code></pre></div></div>
+
+<p>We’ll fix it soon.</p>
+
+<p>In any case, that extra <code class="language-plaintext highlighter-rouge">BoxBool</code> adds some extra instructions to the benchmark
+and probably is the reason for the slowdown. Unfortunately, we will have to
+slow down <code class="language-plaintext highlighter-rouge">opt_eq</code> slightly under ZJIT to fix this bug.</p>
+
+<p><em>…or will we</em>? <a href="https://railsatscale.com/authors/kevin-menard/">Kevin</a> is working on <a href="https://github.com/ruby/ruby/pull/20034">a pull request to hoist
+PatchPoints</a>. This is primarily
+motivated by getting PatchPoints outside of inlined frames so that we can do
+better inline frame elision, but it also helps here!</p>
+
+<p>The PR moves PatchPoints, yes, and it also gives them different Snapshot
+instructions if it moves them up above the Snapshot they were originally
+referencing. For example, if we have the made-up HIR:</p>
+
+<div class="language-plaintext highlighter-rouge"><div class="highlight"><pre class="highlight"><code>v0 = Something
+v1 = Snapshot at opcode 4
+v2 = IsBitEqual a, b
+v3 = BoxBool v2
+v4 = Snapshot at opcode 6, referencing v3
+v5 = PatchPoint NoEPEscape (snapshot v4)
+</code></pre></div></div>
+
+<p>Kevin’s patch would be able to move <code class="language-plaintext highlighter-rouge">v5</code> up above <code class="language-plaintext highlighter-rouge">v4</code> and give it a new home
+right below <code class="language-plaintext highlighter-rouge">v1</code>. Then we can get rid of the only use of <code class="language-plaintext highlighter-rouge">v4</code> and therefore
+also the only use of <code class="language-plaintext highlighter-rouge">v3</code>, meaning no more <code class="language-plaintext highlighter-rouge">BoxBool</code>!</p>
+
+<p>Then all of the overhead <em>should</em> be gone.</p>
+
+<h2 id="what-did-we-even-learn">What did we even learn?</h2>
+
+<p>We learned a couple of things about CRuby internals:</p>
+
+<ul>
+  <li>There are specialized instructions for common operations on common types that
+make the interpreter faster</li>
+  <li>YJIT had an interesting accidental regression based on an interpreter change</li>
+  <li>Benchmarks are performance “unit tests” and they are good for identifying
+this kind of thing with better than several month latency</li>
+  <li>ZJIT had a “fun” bug because it made an assumption about interpreter
+internals and APIs that was not true</li>
+  <li>Exposing the internals of a system (like making IR textually readable or
+otherwise viewable) is a great way to build understanding</li>
+</ul>
+
+<p>Happy Friday.</p>
+<div class="footnotes" role="doc-endnotes">
+  <ol>
+    <li id="fn:opt-eq-history" role="doc-endnote">
+      <p>This brings us back to the year of Matz 2006, in Ruby 1.9,
+when Koichi Sasada merged
+<a href="https://dl.acm.org/doi/pdf/10.1145/1094855.1094912">YARV</a> (PDF), the new
+and spritely bytecode interpreter, replacing the existing tree-walking AST
+interpreter. <a href="#fnref:opt-eq-history" class="reversefootnote" role="doc-backlink">&#8617;</a></p>
+    </li>
+    <li id="fn:metajit" role="doc-endnote">
+      <p>There is a lovely body of meta-compiler research that allows the
+implementor to write out the semantics once and have it twisted and
+optimized multiple different ways, but we have not yet arrived at that
+future in CRuby or most other projects. <a href="#fnref:metajit" class="reversefootnote" role="doc-backlink">&#8617;</a></p>
+    </li>
+    <li id="fn:ugh-send" role="doc-endnote">
+      <p>You can also do silly things like <code class="language-plaintext highlighter-rouge">a.send(:==, b)</code> and
+<code class="language-plaintext highlighter-rouge">a.public_send(:==, b)</code>, but we <a href="/blog/rails-is-a-jit-compiler/">really don’t recommend it if you a-priori
+know the method name</a>. <a href="#fnref:ugh-send" class="reversefootnote" role="doc-backlink">&#8617;</a></p>
+    </li>
+    <li id="fn:bop-cme" role="doc-endnote">
+      <p>For better or for worse, you need to define a new method in order
+to have a BOP. If you don’t do this, the interpreter has a safety check
+that crashes the VM at boot. <a href="#fnref:bop-cme" class="reversefootnote" role="doc-backlink">&#8617;</a></p>
+    </li>
+    <li id="fn:snapshot" role="doc-endnote">
+      <p>In order to be able to exit from JIT code to the interpreter, we
+have these invisible Snapshot instructions that sometimes
+seemingly-magically keep instructions alive. The extra <code class="language-plaintext highlighter-rouge">PatchPoints
+NoEPEscape</code> is keeping the <code class="language-plaintext highlighter-rouge">v59 = BoxBool</code> alive. <a href="#fnref:snapshot" class="reversefootnote" role="doc-backlink">&#8617;</a></p>
+    </li>
+    <li id="fn:paper" role="doc-endnote">
+      <p>For more on local variable semantics in Ruby and how we optimize them
+in ZJIT, see <a href="https://dl.acm.org/doi/pdf/10.1145/3840562.3844969">our 2026
+paper</a> (PDF). <a href="#fnref:paper" class="reversefootnote" role="doc-backlink">&#8617;</a></p>
+    </li>
+  </ol>
+</div>
+        </div>
+      </article>
+    </main>
+  </body>
+</html>

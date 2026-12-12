@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>What happens when you set a local value on a XAML property that has a binding? | rss-cache archive</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f2ea;
+        --card: #fffdfa;
+        --text: #1f2933;
+        --muted: #52606d;
+        --border: #d9cbb8;
+        --accent: #b05a33;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+        color: var(--text);
+        background: linear-gradient(180deg, #fbf8f2 0%, var(--bg) 100%);
+      }
+      main {
+        max-width: 820px;
+        margin: 0 auto;
+        padding: 2.5rem 1.25rem 4rem;
+      }
+      article {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 1.5rem;
+      }
+      h1 {
+        margin-top: 0;
+        font-size: clamp(2rem, 4vw, 3rem);
+        line-height: 1.05;
+      }
+      .meta {
+        color: var(--muted);
+        margin-bottom: 1.2rem;
+      }
+      .links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+        margin-bottom: 1.5rem;
+      }
+      .links a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+      .summary {
+        border-left: 4px solid var(--border);
+        padding-left: 1rem;
+        color: var(--muted);
+        margin-bottom: 1.5rem;
+      }
+      img {
+        max-width: 100%;
+        height: auto;
+      }
+      pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      a {
+        color: var(--accent);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <article>
+        <h1>What happens when you set a local value on a XAML property that has a binding?</h1>
+        <div class="meta">The Old New Thing 2026-12-10T15:00:00Z</div>
+        <div class="links">
+          <a href="https://devblogs.microsoft.com/oldnewthing/20261210-00/?p=112942/">Original article</a>
+          <a href="https://ThinkPeace.github.io/rss-cache/archive/articles/devblogs-microsoft-com-oldnewthing/devblogs-microsoft-com-oldnewthing-02d9c4356455cfa2.json">Archive JSON</a>
+          <a href="https://ThinkPeace.github.io/rss-cache/">rss-cache home</a>
+        </div>
+        <div class="summary">It depends on what kind of binding. The post What happens when you set a local value on a XAML property that has a binding? appeared first on The Old New Thing .</div>
+        <div class="content">
+          <p>After you create a XAML binding (either a classic metadata-based binding via <code>{Binding}</code> or a compile-time binding via <code>{x:Bind}</code>), if you set an explicit local value on the bound property, that local value overwrites the binding.</p>
+<p>Sort of.</p>
+<p>The catch is that your explicitly-set local value might later be overwritten when the binding re-triggers.</p>
+<p>There are six cases. The binding could be XAML classic binding (<code>{Binding Mode=...}</code>) or a compile-time binding (<code>{x:Bind Mode=...}</code>). And the binding mode could be <code>OneTime</code>, <code>OneWay</code>, or <code>TwoWay</code>.</p>
+<p>Let&#8217;s start with XAML classic binding.</p>
+<p>When you assign a local value to a property, that local value becomes the value of a property.</p>
+<ul>
+<li>For a classic one-time binding, setting the local value overwrites the value set by the one-time binding and removes the existing binding. (Not that you can tell because a one-time binding won&#8217;t try to update the property anyway.)¹</li>
+<li>For a classic one-way binding, setting the local value overwrites the value set by the one-way binding and removes the existing binding. Any changes to the binding target (as signaled by the <code>Property­Changed</code> event) will no longer be reflected in the property.</li>
+<li>For a classic two-way binding, setting the local value overwrites the value set by the two-way binding but <i>does not remove the binding</i>. Any changes to the binding target (as signaled by the <code>Property­Changed</code> event) will overwrite your local value with the binding target. The reverse binding also remains in effect: Changes to the property will be written to the binding target.</li>
+</ul>
+<p>The tricky case is the classic two-way binding: Writing a local value does not remove the binding, so your local value will get overwritten by the binding the next time the binding target changes.</p>
+<p>You can call <code>ClearValue()</code> to remove a classic binding. The call to <code>ClearValue()</code> is done for you if the existing binding is one-time or one-way, but for two-way bindings, you have to clear it yourself.</p>
+<p>Okay, so that&#8217;s classic XAML binding. What about <code>x:Bind</code> compile-time binding?</p>
+<p>The case of <code>x:Bind</code> is simpler. Setting a local value has no effect on <code>x:Bind</code>. The compile-time binding remains active. Calling <code>ClearValue()</code> has no effect on compile-time bindings.</p>
+<p>This makes sense if you understand how <code>x:Bind</code> works: When you use <code>x:Bind</code>, the XAML compiler generates code into your project to perform the bindings. It doesn&#8217;t use the classic binding system, so XAML doesn&#8217;t know about them. As far as the XAML framework is concerned, it looks like you just wrote a bunch of code to manually synchronize values between the element property and the binding target. Which you sort of did. You just had the XAML compiler write it for you. The XAML framework doesn&#8217;t know who wrote the code. It just sees calls to set properties, read properties, and subscribe to property change events.</p>
+<p>Okay, so now we can fill out the table with rows and columns.</p>
+<table class="cp3" border="1" cellspacing="0" cellpadding="3">
+<tbody>
+<tr>
+<th rowspan="">Mechanism</th>
+<th>Set local value</th>
+<th>ClearValue</th>
+</tr>
+<tr>
+<th>{Binding Mode=OneTime}</th>
+<td>Clears binding</td>
+<td>Clears binding</td>
+</tr>
+<tr>
+<th>{Binding Mode=OneWay}</th>
+<td>Clears binding</td>
+<td>Clears binding</td>
+</tr>
+<tr>
+<th>{Binding Mode=TwoWay}</th>
+<td>Binding remains active</td>
+<td>Clears binding</td>
+</tr>
+<tr>
+<th>{x:Bind} (all modes)</th>
+<td>Binding remains active</td>
+<td>Binding remains active</td>
+</tr>
+</tbody>
+</table>
+<p>¹ If you can&#8217;t tell, then how do I know that it actually got remoted? Because you can call <code>Get­Binding­Expression</code> to retrieve the currently active classic binding, and if it returns <code>null</code>, then no classic binding is active.</p>
+<p>The post <a href="https://devblogs.microsoft.com/oldnewthing/20261210-00/?p=112942/">What happens when you set a local value on a XAML property that has a binding?</a> appeared first on <a href="https://devblogs.microsoft.com/oldnewthing">The Old New Thing</a>.</p>
+        </div>
+      </article>
+    </main>
+  </body>
+</html>
