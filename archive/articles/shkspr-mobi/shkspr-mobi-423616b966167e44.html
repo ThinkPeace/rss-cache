@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>RSS to LinkedIn | rss-cache archive</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f2ea;
+        --card: #fffdfa;
+        --text: #1f2933;
+        --muted: #52606d;
+        --border: #d9cbb8;
+        --accent: #b05a33;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+        color: var(--text);
+        background: linear-gradient(180deg, #fbf8f2 0%, var(--bg) 100%);
+      }
+      main {
+        max-width: 820px;
+        margin: 0 auto;
+        padding: 2.5rem 1.25rem 4rem;
+      }
+      article {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 1.5rem;
+      }
+      h1 {
+        margin-top: 0;
+        font-size: clamp(2rem, 4vw, 3rem);
+        line-height: 1.05;
+      }
+      .meta {
+        color: var(--muted);
+        margin-bottom: 1.2rem;
+      }
+      .links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+        margin-bottom: 1.5rem;
+      }
+      .links a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+      .summary {
+        border-left: 4px solid var(--border);
+        padding-left: 1rem;
+        color: var(--muted);
+        margin-bottom: 1.5rem;
+      }
+      img {
+        max-width: 100%;
+        height: auto;
+      }
+      pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      a {
+        color: var(--accent);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <article>
+        <h1>RSS to LinkedIn</h1>
+        <div class="meta">Terence Eden’s Blog 2026-12-13T12:34:17Z</div>
+        <div class="links">
+          <a href="https://shkspr.mobi/blog/2026/12/rss-to-linkedin/">Original article</a>
+          <a href="https://ThinkPeace.github.io/rss-cache/archive/articles/shkspr-mobi/shkspr-mobi-423616b966167e44.json">Archive JSON</a>
+          <a href="https://ThinkPeace.github.io/rss-cache/">rss-cache home</a>
+        </div>
+        <div class="summary">As a world renowned expert, and winner of the most-handsome B2B sales lead (South West England division), I&#x27;m always dropping my highly engaging thought-nuggets on LinkedIn so that lesser leaders can learn from my almost-divine wisdom. The IndieWeb has the concept of POSSE - Publish on your Own Site, Syndicate Elsewhere - which is a fancy term for shoving y…</div>
+        <div class="content">
+          <p>As a world renowned expert, and winner of the most-handsome B2B sales lead (South West England division), I'm <em>always</em> dropping my highly engaging thought-nuggets on LinkedIn so that lesser leaders can learn from my almost-divine wisdom.</p>
+
+<p>The IndieWeb has the concept of <a href="https://indieweb.org/POSSE">POSSE</a> - Publish on your Own Site, Syndicate Elsewhere - which is a fancy term for shoving your blog's links on any platform which'll have 'em.</p>
+
+<p>My blog automatically posts to Mastodon, BlueSky, Quibi, MySpace, Threads, and now LinkedIn. Here's how you can do the same. These are light notes to help me remember what I did - you may need to fill in the gaps yourself. No support is provided.</p>
+
+<h2 id="developer-account"><a href="https://shkspr.mobi/blog/2026/12/rss-to-linkedin/#developer-account">Developer Account</a></h2>
+
+<p>You need to <a href="https://www.linkedin.com/developers/apps/new">create a new LinkedIn app</a>. You'll only be using this for yourself, so you can be a lax as you like with the privacy policy, logo, etc.</p>
+
+<p>The only OAuth2 scope you need is <code>w_member_social</code> "Create, modify, and delete posts, comments, and reactions on your behalf".</p>
+
+<h2 id="auth-token"><a href="https://shkspr.mobi/blog/2026/12/rss-to-linkedin/#auth-token">Auth Token</a></h2>
+
+<p>You then need to generate a Bearer Token - go to <a href="https://www.linkedin.com/developers/tools/oauth/token-generator">https://www.linkedin.com/developers/tools/oauth/token-generator</a> and OAuth your account.</p>
+
+<p>This will only be valid for 5,184,000 seconds (2 months). So set a calendar reminder to update this every ~50 days. I found that renewing a token works more reliably in a private window.</p>
+
+<h2 id="run-some-python"><a href="https://shkspr.mobi/blog/2026/12/rss-to-linkedin/#run-some-python">Run some Python</a></h2>
+
+<p>I've cobbled together this script from random snippets I've found online. I consider it too trivial to bother formally licencing, but feel free to treat it as <a href="https://www.gnu.org/licenses/agpl-3.0.en.html">AGPLv3</a> if that makes you happy.</p>
+
+<p>I use cron to run this once per day, using <a href="https://github.com/astral-sh/uv">uv</a>. It reads the RSS feed, finds new items, posts a snippet to LinkedIn (including a link), and then saves the GUID of the latest post so it doesn't get shared multiple times.</p>
+
+<pre><code class="language-python"># /// script
+# dependencies = [
+#   "requests",
+#   "feedparser",
+#   "beautifulsoup4",
+#   "python-dotenv"
+# ]
+# ///
+
+import os
+import requests
+import feedparser
+from datetime import datetime, timedelta, timezone
+from bs4 import BeautifulSoup
+from dotenv import load_dotenv
+from pathlib import Path
+import json
+
+# Full path to the script
+current_script = Path(__file__).resolve()
+
+# The directory containing the script
+current_dir = current_script.parent
+
+load_dotenv()
+
+FEED_URL  = "https://example.com/feed/"
+SEEN_FILE = f"{current_dir}/seen_guids.txt"
+BEARER  = os.getenv("BEARER")
+URN     = os.getenv("URN")
+
+def check_feed():
+	# Load seen GUIDs
+	seen = set()
+	if os.path.exists(SEEN_FILE):
+		with open(SEEN_FILE, "r") as f:
+			seen = {line.strip() for line in f}
+
+	# Fetch feed
+	try:
+		resp = requests.get(FEED_URL, timeout=30)
+		feed = feedparser.parse(resp.content)
+	except:
+		#print("feed failure")
+		return # Exit is feed fails
+
+	# Only use posts less than two hours old.
+	limit = datetime.now(timezone.utc) - timedelta(hours=2)
+
+	for entry in feed.entries:
+		guid = entry.get("id", entry.get("link"))
+		if not guid or "published_parsed" not in entry:
+			#print("not guid")
+			continue
+
+		pub_date = datetime(*entry.published_parsed[:6], tzinfo=timezone.utc)
+
+		if guid not in seen and pub_date &gt; limit:
+			# Strip HTML and prepare content
+			text  = BeautifulSoup(entry.get("summary", ""), "html.parser").get_text(separator=" ", strip=True)
+			title = BeautifulSoup(entry.get("title",   ""), "html.parser").get_text(separator=" ", strip=True)
+			link  = entry.get("link", "")
+			#print( "sending " + text)
+			# POST
+			try:
+				url = "https://api.linkedin.com/v2/ugcPosts"
+
+				headers = {
+					"LinkedIn-Version": "202210",
+					"X-Restli-Protocol-Version": "2.0.0",
+					"Authorization": f"Bearer {BEARER}",
+					"Content-Type": "application/json"
+				}
+
+				data = {
+					"author": f"urn:li:person:{URN}",
+					"lifecycleState": "PUBLISHED",
+					"specificContent": {
+						"com.linkedin.ugc.ShareContent": {
+							"shareCommentary": {
+								"text": f"New blog post: {title}\n{text}\nRead more: {link}"
+							},
+							"shareMediaCategory": "NONE"
+						}
+					},
+					"visibility": {
+						"com.linkedin.ugc.MemberNetworkVisibility": "PUBLIC"
+					}
+				}
+
+				response = requests.post(url, headers=headers, data=json.dumps(data))
+
+			except:
+				#print("error " + response.text)
+				pass
+
+			# Mark GUID as seen
+			#print("OK "+response.text)
+			with open(SEEN_FILE, "a") as f:
+				f.write(f"{guid}\n")
+			seen.add(guid)
+
+if __name__ == "__main__":
+	check_feed()
+</code></pre>
+
+<p>Alternatively, you can post a URl with:</p>
+
+<pre><code class="language-json">"specificContent": {
+	"com.linkedin.ugc.ShareContent": {
+		"shareCommentary": {
+			"text": f"Testing uploading an article via the API"
+		},
+		"shareMediaCategory": "ARTICLE",
+		"media": [
+			{
+				"status": "READY",
+				"originalUrl": "https://example.com/whatever",
+				"title": {
+					"text": "Blog post title"
+				}
+			}
+		]
+	}
+},
+</code></pre>
+
+<h2 id="follow-me-on-linkedin"><a href="https://shkspr.mobi/blog/2026/12/rss-to-linkedin/#follow-me-on-linkedin">Follow Me On LinkedIn</a></h2>
+
+<p>If you want more executive brain-dripplings excreted into your eye-holes, you can follow me at:</p>
+
+<p><a href="https://www.linkedin.com/in/TerenceEden/">https://www.linkedin.com/in/TerenceEden/</a></p>
+<img src="https://shkspr.mobi/blog/wp-content/themes/edent-wordpress-theme/info/okgo.php?ID=72865&amp;HTTP_REFERER=RSS" alt="" width="1" height="1" loading="eager">
+        </div>
+      </article>
+    </main>
+  </body>
+</html>
