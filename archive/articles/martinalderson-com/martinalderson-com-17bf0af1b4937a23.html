@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>An overview of inference economics | rss-cache archive</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f2ea;
+        --card: #fffdfa;
+        --text: #1f2933;
+        --muted: #52606d;
+        --border: #d9cbb8;
+        --accent: #b05a33;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+        color: var(--text);
+        background: linear-gradient(180deg, #fbf8f2 0%, var(--bg) 100%);
+      }
+      main {
+        max-width: 820px;
+        margin: 0 auto;
+        padding: 2.5rem 1.25rem 4rem;
+      }
+      article {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 1.5rem;
+      }
+      h1 {
+        margin-top: 0;
+        font-size: clamp(2rem, 4vw, 3rem);
+        line-height: 1.05;
+      }
+      .meta {
+        color: var(--muted);
+        margin-bottom: 1.2rem;
+      }
+      .links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+        margin-bottom: 1.5rem;
+      }
+      .links a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+      .summary {
+        border-left: 4px solid var(--border);
+        padding-left: 1rem;
+        color: var(--muted);
+        margin-bottom: 1.5rem;
+      }
+      img {
+        max-width: 100%;
+        height: auto;
+      }
+      pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      a {
+        color: var(--accent);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <article>
+        <h1>An overview of inference economics</h1>
+        <div class="meta">Martin Alderson 2026-12-23T00:00:00Z</div>
+        <div class="links">
+          <a href="https://martinalderson.com/posts/inference-economics-overview/?utm_source=rss&amp;utm_medium=rss&amp;utm_campaign=feed">Original article</a>
+          <a href="https://ThinkPeace.github.io/rss-cache/archive/articles/martinalderson-com/martinalderson-com-17bf0af1b4937a23.json">Archive JSON</a>
+          <a href="https://ThinkPeace.github.io/rss-cache/">rss-cache home</a>
+        </div>
+        <div class="summary">What it actually costs to serve an LLM token, and why: hardware, active parameters, batching and utilisation.</div>
+        <div class="content">
+          <p>I've written a lot about inference costs over the last year, and the same questions keep coming up: what does it actually cost to serve a token, and why do the estimates vary so wildly? Most of the answer comes down to a handful of things: the hardware, how much memory bandwidth you have, and how well you can keep it all busy. This is my attempt at a single overview.</p>
+<h2>Hardware</h2>
+<p>Hardware is obviously the starting point to any inference setup. Doing a deep dive into this could easily be a very long book, so I'm skipping over a lot of the detail here.</p>
+<p>Effectively, there are four mainstream hardware providers for inference.</p>
+<p>Nvidia is clearly the market leader, with AMD, Google and Amazon also providing hardware. There are also the Chinese providers, but they are extremely far behind in efficiency - which I <a href="https://martinalderson.com/posts/glm-5-3-flash-chinese-hardware/">covered previously</a> - so we'll discount these for now.</p>
+<p>Each hardware provider has multiple generations of products. As I write this, the Blackwell generation gets the most attention, though there is an enormous build-out of &quot;next generation&quot; Vera Rubin chips. A brief comparison of top-level stats for the three Nvidia generations is below.</p>
+<table>
+<thead>
+<tr>
+<th>Per GPU</th>
+<th>Hopper<br>(H100)</th>
+<th>Blackwell<br>(B200)</th>
+<th>Vera Rubin<br>(VR200)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Memory</td>
+<td>80GB</td>
+<td>180GB</td>
+<td>288GB</td>
+</tr>
+<tr>
+<td>Bandwidth</td>
+<td>3.35TB/s</td>
+<td>8TB/s</td>
+<td>19.2TB/s</td>
+</tr>
+<tr>
+<td>FP8 PFLOP/s</td>
+<td>2</td>
+<td>4.5</td>
+<td>17.5</td>
+</tr>
+<tr>
+<td>FP4 PFLOP/s</td>
+<td>n/a</td>
+<td>9</td>
+<td>35</td>
+</tr>
+<tr>
+<td>Power</td>
+<td>700W</td>
+<td>1,000W</td>
+<td>~2,000W (est)</td>
+</tr>
+<tr>
+<td>Price (est)</td>
+<td>~$36k</td>
+<td>~$56k</td>
+<td>~$108k</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p>Specs from <a href="https://www.nvidia.com/en-us/data-center/vera-rubin-nvl72/">Nvidia</a> and <a href="https://inferencex.semianalysis.com/gpu-specs">InferenceX</a>, Rubin power from <a href="https://x.com/mingchikuo/status/2008439734536986852">Ming-Chi Kuo</a>. Prices are for the whole system, divided by the number of GPUs: typical reseller prices for the <a href="https://www.together.ai/blog/nvidia-h100-price">H100</a> and <a href="https://www.mercatus-ai.com/blog/b200-server-price">B200</a>, and <a href="https://exencialrp.substack.com/p/morgan-stanley-maps-greater-china">Morgan Stanley's estimate</a> of what big cloud providers pay for Rubin, so they're not quite like for like.</p>
+</blockquote>
+<p>You'll notice some interesting things from this table. Firstly, the rate of growth in the amount of memory has slowed significantly from Blackwell to Vera Rubin, no doubt because of serious memory shortages and cost pressure.</p>
+<p>Secondly, compute is growing much faster than memory. Vera Rubin has nearly 4x the FP8 compute of a B200, for about double the price. You'd think that would make older hardware worthless, but the rental market says otherwise: H100s rent for around half the price of a B200, and have just under half the FP8 compute. So a four year old chip still earns nearly as much for the compute it provides. I'd be wary of the depreciation warnings a lot of the financial press and commentators keep hammering.<sup class="footnote-ref"><a href="#fn1" id="fnref1">[1]</a></sup></p>
+<p>Inference providers either build their own datacentres, or more commonly for smaller providers, rent capacity off someone else. In <em>general</em> B200s cost <a href="https://www.amcompute.com/insights/b200-and-b300-rental-prices">around $7-8/hr</a> to rent on demand currently, or closer to $4 on a three-year deal, with H100s being around half that.</p>
+<h2>Models</h2>
+<p>So you've got your hardware. You now need to decide which model(s) to run and how to price them. I'll focus on open weight models here - there is very little public technical detail on the frontier labs' proprietary models, but the same principles apply.</p>
+<img src="https://martinalderson.com/img/inference-model-name.png" alt="How to read a model name: DeepSeek V4.1-1214 Flash 552B A16B, labelled as company, version, variant, total parameters and active parameters" class="no-border">
+<p>The most important number for large-scale inference is the A16B - how many parameters are activated per token. Effectively, the maximum throughput you can get is (roughly) defined by these three formulae:</p>
+<img src="https://martinalderson.com/img/inference-formulae.png" alt="Input tokens per second = FP4 compute divided by 2 x active params. Output tokens per second for one user = memory bandwidth divided by active params x bytes per param. Total output tokens per second for many users = users x memory bandwidth divided by weights read" class="no-border">
+<p>The 2 is there because each parameter needs a multiply and an add. At FP4 each parameter takes up half a byte. So for DeepSeek V4.1 Flash on a B200, that's 9 PFLOP/s / (2 x 16B) for input, and 8TB/s / (16B x 0.5 bytes) for output. Processing your input is mostly limited by compute, and generating output is mostly limited by how quickly you can read the weights out of memory.<sup class="footnote-ref"><a href="#fn2" id="fnref2">[2]</a></sup></p>
+<p>With multiple users, the weights can be read once and shared between them, so your total output goes up as you add users - until you run out of compute or memory.</p>
+<p>You can see the effect of active params in OpenRouter price data, comparing the number of active params in each model with the cost per output token:</p>
+<img src="https://martinalderson.com/img/openrouter-active-params-vs-price.png" alt="Scatter chart of 43 open weight models on OpenRouter showing output token price rising with active parameters, correlation 0.76" class="no-border">
+<blockquote>
+<p>Median provider's output price for open weight models added to <a href="https://openrouter.ai/models">OpenRouter</a> in 2026 with at least 3 providers, 23 December 2026. Both axes are logarithmic.</p>
+</blockquote>
+<p>So now we know that the number of active parameters in a model is really the key driver of inference efficiency. Models that can drive that down are much cheaper to serve, and the Chinese labs have done an awful lot of work optimising that.</p>
+<h2>Batch sizes and concurrency</h2>
+<p>LLMs are <em>far</em> more efficient to serve with multiple concurrent users. This gets very interesting.</p>
+<p>Imagine you have a GPU, and you only have one user. You leave an <em>enormous</em> amount of compute on the table.</p>
+<p>To generate each token, the GPU has to read the active weights out of memory. With one user, it does all that reading to produce a single token, then does it all again for the next one. Going back to the formulae above, a B200's memory can feed that one user about 1,000 tokens/sec, but its compute could handle around 281,000. Well over 99% of the compute is sat idle, waiting on memory.</p>
+<p>If you serve 64 users <em>simultaneously</em>, the GPU can read a set of weights once and use it for every user who needs it. The reading takes about the same time, but you get far more tokens out of it.</p>
+<p>It's messier for MoE models, as each user's token activates different experts, so you need bigger batches before the sharing really kicks in. Each user also needs their own KV cache (the model's working memory of the conversation so far), which takes up memory and eventually limits how many you can fit.</p>
+<img src="https://martinalderson.com/img/batch-size-tradeoff.png" alt="Chart of DeepSeek V4.1 Flash on B200 GPUs: going from 1 to 256 concurrent sessions gives 53x the output per GPU, but each user gets tokens 6x slower" class="no-border">
+<blockquote>
+<p>DeepSeek V4.1 Flash (FP4) running agentic coding sessions on 4 B200s with SGLang and speculative decoding, from <a href="https://inferencex.semianalysis.com/infx/inference/deepseek-v41-flash">InferenceX</a>, 20 December 2026. The serving setup is tuned at each point.</p>
+</blockquote>
+<p>So your sweet spot is to serve as many users as you can, while still keeping reasonable speed. In this example, 256 sessions across 4 GPUs (64 per GPU) still gives each user around 119 tokens/sec, which is plenty fast for most uses. (If you're doing the maths, 64 x 119 is a lot more than the ~2,500 per GPU on the chart. Only about a third of the sessions are generating output at any one moment - the rest are mostly waiting on the agent's next step.)</p>
+<p>Some providers though <em>intentionally</em> let users request a &quot;fast&quot; tier, giving their requests <em>far</em> more speed. This is, of course, less efficient, so the providers charge an often significant premium of 2-3x.<sup class="footnote-ref"><a href="#fn3" id="fnref3">[3]</a></sup></p>
+<p>Equally, if you are <em>short</em> of compute, you can push more users on per GPU. Each user gets increasingly slower speeds, but you tend to process more tokens overall. This is a real trade-off. If you've ever seen your LLM output crawl like a dialup modem, it's likely the provider is oversubscribed and is doing very large batch sizes.</p>
+<h2>Utilisation</h2>
+<p>Probably the most important factor in all of this is utilisation. You (generally) pay a flat hourly committed rate for GPUs, regardless of how many users you have.</p>
+<p>The issue, of course, is that your users tend to be online at similar times. While there is scant data available on this, most Western providers tend to have a real peak around 3pm UTC, when the West Coast wakes up and the East Coast and Europe are also online. Overnight, it's dramatically less.</p>
+<p>Equally, if you have <em>too</em> many users at any specific point, your customers get unhappy as their requests slow down or fail. So ideally you want pretty predictable traffic loads throughout the day, but the world doesn't work like that.</p>
+<img src="https://martinalderson.com/img/burstgpt-gpt4-daily-response-tokens.png" alt="Box plot of GPT-4 response tokens by hour of day, near zero overnight with peaks mid-morning and mid-afternoon" class="no-border">
+<blockquote>
+<p>GPT-4 response tokens by hour of the day (local time), cropped from <a href="https://github.com/HPMLL/BurstGPT">BurstGPT</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>). This data is ancient - the paper came out in January 2024 - but it's one of the few public traces of real usage, and the shape is what matters.</p>
+</blockquote>
+<p>My guess is that most providers are doing well to get to 50% utilisation. Some providers offer cheaper tokens either &quot;off peak&quot; or for &quot;batch&quot; requests - where you send your request to the provider and they aim to return the result in, say, 24 hours, allowing them to schedule it off peak.</p>
+<p>I think we'll see an awful lot more around this, with dynamically adjusting prices based on load, much like how electricity markets operate.</p>
+<h2>So what does a token actually cost?</h2>
+<p>Let's put this all together, using the 256 session example from earlier. Each B200 generates about 2,500 output tokens/sec, or 9 million an hour. What each token costs depends hugely on how you're paying for the GPU, and how many concurrent users you serve - with 64 sessions instead of 256, each token would cost about 3x as much.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>On demand<br>$7/hr</th>
+<th>3-year deal<br>$3.70/hr</th>
+<th>Owned<br>$1.73/hr</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Cost per 1M output tokens</td>
+<td>$0.77</td>
+<td>$0.41</td>
+<td>$0.19</td>
+</tr>
+<tr>
+<td>Break-even, DeepSeek's prices</td>
+<td>41%</td>
+<td>22%</td>
+<td>10%</td>
+</tr>
+<tr>
+<td>Break-even, half those prices</td>
+<td>81%</td>
+<td>43%</td>
+<td>20%</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p>Cost per 1M tokens assumes the GPU is full. Break-even is the utilisation you need to cover the cost of the GPU. Three-year and owned (at hyperscaler scale) costs are <a href="https://inferencex.semianalysis.com/chips/b200">SemiAnalysis estimates</a>. DeepSeek <a href="https://openrouter.ai/deepseek/deepseek-v4.1-flash-1214">charges</a> $0.15 per million input tokens, $0.003 cached and $0.60 output, which works out at around $17/hr of revenue from a full B200. Several providers charge half that.</p>
+</blockquote>
+<p>The revenue here isn't just output. Agents send <em>enormous</em> amounts of input - in this benchmark around 142,000 tokens in for every 1,000 out, with about 96% of it cached - and that makes up most of the money.</p>
+<p>So a big lab or hyperscaler with its own GPUs can make money while they're mostly sat idle. A startup renting on demand and charging the lowest prices has to keep them over 80% full just to break even. It's the same chip and the same model, but a completely different business.</p>
+<p>This is back of the envelope, and close to a best case. It's a highly tuned benchmark, it doesn't include staff or spare capacity, and chat traffic would look very different.</p>
+<h2>Conclusion</h2>
+<p>The more I look at this, the more inference looks like the electricity industry. You have very expensive kit, demand that peaks at the same time every day, and a product you can't really store. And because customers won't put up with their workloads failing at the busiest time of day, you have to build for the peak and accept that some of it will sit idle the rest of the time.</p>
+<p>Hardware will keep getting faster, and the labs will keep finding ways to serve models more efficiently. But neither of those fixes the 3am problem, where a lot of very expensive GPUs are sat there doing not very much.</p>
+<p>Honestly I don't know who solves that first, but I think whoever does will have a serious cost advantage over everyone else.</p>
+<h2>Further reading</h2>
+<p>These are some topics I didn't have space to cover properly here, but are well worth a read:</p>
+<ul>
+<li><strong>KV cache:</strong> my <a href="https://martinalderson.com/posts/a-brief-history-of-kv-cache-compression-developments/">brief history of KV cache compression</a>, why you should <a href="https://martinalderson.com/posts/watch-out-for-cache-read-costs/">watch out for cache read costs</a>, and the <a href="https://arxiv.org/abs/2309.06180">PagedAttention paper</a> behind vLLM</li>
+<li><strong>Quantisation:</strong> compressing the weights to get more speed and capacity, at the cost of some &quot;intelligence&quot;. There are <a href="https://www.spheron.network/research/qwen4-35b-a3b-quantization-mtp/">tests of Qwen4 35B-A3B</a> at different levels, and I've written about <a href="https://martinalderson.com/posts/expert-aware-quantisation/">expert-aware quantisation</a></li>
+<li><strong>Kernel optimisation:</strong> the <a href="https://arxiv.org/abs/2205.14135">FlashAttention paper</a>, and <a href="https://developer.nvidia.com/blog/run-high-performance-llm-inference-kernels-from-nvidia-using-flashinfer/">Nvidia on FlashInfer</a>, the kernel library used by vLLM and SGLang</li>
+<li><strong>Speculative decoding:</strong> <a href="https://arxiv.org/abs/2211.17192">the original paper</a> on using a small model to draft tokens for a big one</li>
+<li><strong>Splitting input and output across different GPUs:</strong> <a href="https://arxiv.org/abs/2401.09670">DistServe</a></li>
+<li><strong>Spot and compute markets:</strong> <a href="https://sfcompute.com">SF Compute</a>, Silicon Data's <a href="https://www.silicondata.com/products/silicon-index/h100">H100 rental index</a>, and CME's <a href="https://www.cmegroup.com/markets/energy/power/compute-futures.html">compute futures</a> on H100 and B200 rental prices</li>
+</ul>
+<hr class="footnotes-sep">
+<section class="footnotes">
+<ol class="footnotes-list">
+<li id="fn1" class="footnote-item"><p>This is primarily due to how <em>hard</em> chip manufacturing is. We're seeing relatively small improvements in process efficiency from generation to generation. 20 years ago you'd expect efficiency to double between generations. Now it is perhaps 20% at best from the manufacturing process alone, and getting harder due to hard physical limits - most of the gains in the table come from bigger chips, more power and lower precision. <a href="#fnref1" class="footnote-backref">↩︎</a></p>
+</li>
+<li id="fn2" class="footnote-item"><p>These are rough ceilings per GPU, and real systems usually get less. They also ignore speculative decoding, where a small model drafts several tokens ahead and the big one checks them in one go. That can push a single user past the output figure. A 552B model also doesn't fit on one B200, so in practice you'd spread it over several. DeepSeek V4.1 Flash is unusual in that it <a href="https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash">only activates 8B parameters for input</a>, which doubles the input figure. <a href="#fnref2" class="footnote-backref">↩︎</a></p>
+</li>
+<li id="fn3" class="footnote-item"><p>Anthropic's <a href="https://platform.claude.com/docs/en/about-claude/pricing#fast-mode-pricing">fast mode</a> is 2x the standard price for up to 2.5x the speed ($8/$40 per million input/output tokens on Opus 5.5, against $4/$20). OpenAI's <a href="https://developers.openai.com/api/docs/pricing">Fast tier</a> is also 2x, and its Ultrafast tier is 3x on GPT-6.2 Sol and Astra until the end of February 2027, when it goes up to 6x. <a href="#fnref3" class="footnote-backref">↩︎</a></p>
+</li>
+</ol>
+</section>
+        </div>
+      </article>
+    </main>
+  </body>
+</html>
