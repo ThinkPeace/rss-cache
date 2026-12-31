@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Wake-on-LAN on a Raspberry Pi 5 (macOS only) | rss-cache archive</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f2ea;
+        --card: #fffdfa;
+        --text: #1f2933;
+        --muted: #52606d;
+        --border: #d9cbb8;
+        --accent: #b05a33;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+        color: var(--text);
+        background: linear-gradient(180deg, #fbf8f2 0%, var(--bg) 100%);
+      }
+      main {
+        max-width: 820px;
+        margin: 0 auto;
+        padding: 2.5rem 1.25rem 4rem;
+      }
+      article {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 1.5rem;
+      }
+      h1 {
+        margin-top: 0;
+        font-size: clamp(2rem, 4vw, 3rem);
+        line-height: 1.05;
+      }
+      .meta {
+        color: var(--muted);
+        margin-bottom: 1.2rem;
+      }
+      .links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+        margin-bottom: 1.5rem;
+      }
+      .links a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+      .summary {
+        border-left: 4px solid var(--border);
+        padding-left: 1rem;
+        color: var(--muted);
+        margin-bottom: 1.5rem;
+      }
+      img {
+        max-width: 100%;
+        height: auto;
+      }
+      pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      a {
+        color: var(--accent);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <article>
+        <h1>Wake-on-LAN on a Raspberry Pi 5 (macOS only)</h1>
+        <div class="meta">Jeff Geerling 2026-12-31T15:30:00Z</div>
+        <div class="links">
+          <a href="https://www.jeffgeerling.com/blog/2026/wake-on-lan-on-a-raspberry-pi-5-macos-only/">Original article</a>
+          <a href="https://ThinkPeace.github.io/rss-cache/archive/articles/jeffgeerling-com/jeffgeerling-com-c5864526d9e4deff.json">Archive JSON</a>
+          <a href="https://ThinkPeace.github.io/rss-cache/">rss-cache home</a>
+        </div>
+        <div class="summary">Pectin and Project Malum (which let you run macOS on a Pi 5) both added Sleep and Wake-on-LAN support. Wake-on-LAN (WoL) allows computers to be woken from sleep (or in some cases, booted from poweroff) when a &#x27;magic packet&#x27; is sent to the computer&#x27;s Ethernet port. The Raspberry Pi 5&#x27;s RP1 chip can be powered even when the main SoC is powered down, and is wh…</div>
+        <div class="content">
+          <html>
+  <body>
+    <h1>Wake-on-LAN on a Raspberry Pi 5 (macOS only)</h1>
+    <p><a href="https://github.com/Cosmo/pectin">Pectin</a> and <a href="https://github.com/Cam396/ProjectMalum">Project Malum</a> (which let you run macOS on a Pi 5) both added <a href="https://github.com/Cosmo/pectin/blob/f2a81c1c2155b6d518d06073fb5ff000316802bc/docs/runtime.md#sleep">Sleep</a> and <a href="https://github.com/Cosmo/pectin/blob/f2a81c1c2155b6d518d06073fb5ff000316802bc/docs/runtime.md#wake-on-lan">Wake-on-LAN</a> support.</p>
+    <img src="https://www.jeffgeerling.com/blog/2026/wake-on-lan-on-a-raspberry-pi-5-macos-only/macos-sleep-menu-item.jpeg" alt="macOS Sleep menu item selected on Pi 5 running Pectin"/>
+    <p>Wake-on-LAN (WoL) allows computers to be woken from sleep (or in some cases, booted from poweroff) when a 'magic packet' is sent to the computer's Ethernet port.</p>
+    <p>The Raspberry Pi 5's RP1 chip can be powered even when the main SoC is powered down, and is where the Ethernet 'GEM' is located, which responds to these packets.</p>
+    <p>Unfortunately, even though a <a href="https://raw.githubusercontent.com/raspberrypi/linux/rpi-6.12.y/arch/arm64/boot/dts/broadcom/bcm2712-rpi-5-b.dts">pin exists to wake the BCM2712 from RP1 GPIO47 (<pre>2712_WAKE</pre>)</a>, it looks like firmware support is needed for that pin to do anything<a href="https://www.jeffgeerling.com/blog/2026/wake-on-lan-on-a-raspberry-pi-5-macos-only/#fn:1">1</a>.</p>
+    <p>Over on the Pi forums, <a href="https://forums.raspberrypi.com/viewtopic.php?t=361644#p2189471">cleverca22 suggested a workaround for WoL support</a>, and that's precisely <a href="https://github.com/Cosmo/pectin/commit/9e59229e0e581b87b4129e996f64ad2cf053a4de">what Pectin did</a>. Basically, leave the power-hungry BCM2712 powered up, but in idle, and wake it over PCIe instead of the <pre>2712_WAKE</pre> pin.</p>
+    <p>Raspberry Pi never implemented WoL in Pi OS (you can check with <pre>ethtool eth0 | grep Wake-on</pre>), but Pectin has, so I'm testing it.</p>
+    <h2>Testing Sleep</h2>
+    <p>The first test of sleep didn't go so well. I selected 'Sleep' from the Apple menu, and the external display went off, and I couldn't SSH into or ping the Pi anymore... but power measured at the wall read higher than when the Pi was idle:</p>
+    <img src="https://www.jeffgeerling.com/blog/2026/wake-on-lan-on-a-raspberry-pi-5-macos-only/pectin-sleep-more-power.png" alt="Pectin using more power at sleep than idle"/>
+    <p>The problem is—especially on my Pi with multiple USB peripherals and an eGPU off the PCIe bus—the CPU is only one part of the power draw, and that's basically the only thing being put in idle. I did find a <a href="https://github.com/Cosmo/pectin/pull/93">bug</a> that held CPU0 at 100% utilization during sleep. And with a couple more fixes from cosmo, Pectin shaves off about 0.5W compared to idle.</p>
+    <p>Unlike the Pi's <a href="https://www.jeffgeerling.com/blog/2026/pi-5-suspend-to-ram/">Suspend-to-RAM</a> mode, Pectin's sleep is more like a 'light nap', and in my case, it doesn't save much power—except in the case of an external monitor going into its powersave mode. But that can be done by having the screen go blank after a while, without sleep.</p>
+    <p>However, I was more interested in the headline feature: Wake-on-LAN.</p>
+    <h2>Testing Wake-on-LAN</h2>
+    <p>To test Wake-on-LAN, you can send a magic packet to the MAC address of the computer you're trying to wake:</p>
+    <pre>
+      <pre>python3 -c 'import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.setsockopt(socket.SOL_SOCKET,socket.SO_BROADCAST,1); s.sendto(b"\xff"*6+bytes.fromhex("b827ebae743b")*16,("10.0.2.255",9))'
+</pre>
+    </pre>
+    <p>You could also use a utility like <a href="https://formulae.brew.sh/formula/wakeonlan"><pre>wakeonlan</pre></a> or an app like <a href="https://software.doogul.com/woc/">WakeOnCommand</a> if you want something a little simpler.</p>
+    <p>The magic packet is received by the RP1 and triggers a wake, which looks like this in the Pi's UART:</p>
+    <pre>
+      <pre>[EL2 sleep] woken by interrupt 0x00000000000000a6
+[BREADCRUMB] id=0x0000000000006100 a0=0x000000010800ffff a1=0x00000061000000f0
+[[LBREADCRUMB] id=0x00000000000006100 ua0=x0xf000000010800ffff[BRE0xw0R0M0061d=00000f0
+000006100 a0a=0x000000010800fffff a1=0x000000e6MB1u000000f0
+000000003 0t a0==x0ff0ffffffffffff a
+                                    =0x00000061000000f0
+</pre>
+    </pre>
+    <p>It doesn't wake up any connected displays, though; if you want to do that remotely, you also need to SSH in and run something like:</p>
+    <pre>
+      <pre>caffeinate -u -t 5
+</pre>
+    </pre>
+    <p>In testing, I also discovered sleep will not start if you have an active SSH session going. To override that setting in macOS:</p>
+    <pre>
+      <pre>sudo pmset -a ttyskeepawake 0
+</pre>
+    </pre>
+    <h2>Why is this not in Pi OS?</h2>
+    <p>The first question I had when I saw WoL support added in Pectin was 'why is this feature not supported in Pi OS?'</p>
+    <p>After testing the feature for a few hours, I think the answer's obvious: without the firmware supporting the RP1-to-BCM2712 wake over GPIO, there's no substantial power benefit, since almost everything on the Pi remains powered up.</p>
+    <p>The Pi's new Suspend-to-RAM mode is much better for power savings, but AFAICT will never support Wake-on-LAN, due to the wake pin problem highlighted earlier.</p>
+    <p>Hopefully the Pi 6 (which is likely <a href="https://www.jeffgeerling.com/blog/2026/news-about-raspberry-pi-6-and-microcontroller-development/">not coming until 2028</a>) will support it out of the box.</p>
+    <ol>
+      <li>
+        <p>Even with firmware support, I'm not certain if it would work. The power management on the board might have some other bug preventing RP1 being powered on correctly with the BCM2712 off. <a href="https://www.jeffgeerling.com/blog/2026/wake-on-lan-on-a-raspberry-pi-5-macos-only/#fnref:1">↩︎</a></p>
+      </li>
+    </ol>
+  </body>
+</html>
+        </div>
+      </article>
+    </main>
+  </body>
+</html>
