@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Agents Don’t Hallucinate | rss-cache archive</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f2ea;
+        --card: #fffdfa;
+        --text: #1f2933;
+        --muted: #52606d;
+        --border: #d9cbb8;
+        --accent: #b05a33;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+        color: var(--text);
+        background: linear-gradient(180deg, #fbf8f2 0%, var(--bg) 100%);
+      }
+      main {
+        max-width: 820px;
+        margin: 0 auto;
+        padding: 2.5rem 1.25rem 4rem;
+      }
+      article {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 1.5rem;
+      }
+      h1 {
+        margin-top: 0;
+        font-size: clamp(2rem, 4vw, 3rem);
+        line-height: 1.05;
+      }
+      .meta {
+        color: var(--muted);
+        margin-bottom: 1.2rem;
+      }
+      .links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+        margin-bottom: 1.5rem;
+      }
+      .links a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+      .summary {
+        border-left: 4px solid var(--border);
+        padding-left: 1rem;
+        color: var(--muted);
+        margin-bottom: 1.5rem;
+      }
+      img {
+        max-width: 100%;
+        height: auto;
+      }
+      pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      a {
+        color: var(--accent);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <article>
+        <h1>Agents Don’t Hallucinate</h1>
+        <div class="meta">Armin Ronacher&#x27;s Thoughts and Writings 2027-01-01T00:00:00Z</div>
+        <div class="links">
+          <a href="https://lucumr.pocoo.org/2027/1/1/agents-dont-hallucinate/">Original article</a>
+          <a href="https://ThinkPeace.github.io/rss-cache/archive/articles/lucumr-pocoo-org/lucumr-pocoo-org-4c9d3b0b61f35628.json">Archive JSON</a>
+          <a href="https://ThinkPeace.github.io/rss-cache/">rss-cache home</a>
+        </div>
+        <div class="summary">“LLMs are bad at X” is a pretty common trope I see very often when it comes to people talking about what LLMs can do. I personally have adopted the view of “LLMs are good at everything that lends itself to in-context learning”, which turns out to be a ton. In-context learning is the ability of a model to adapt its behavior based on information in its curren…</div>
+        <div class="content">
+          <p>&#8220;LLMs are bad at X&#8221; is a pretty common trope I see very often when it comes to
+people talking about what LLMs can do.  I personally have adopted the view of
+&#8220;LLMs are good at everything that lends itself to in-context learning&#8221;, which
+turns out to be a ton.</p>
+<p>In-context learning is the ability of a model to adapt its behavior based on
+information in its current input.  This can either come from the initial prompt
+or as a result of tool calls in the conversation history.  In practice, it means
+that on current-generation models, a ton of problems can be solved with
+in-context learning even if they are completely unknown to the LLM.</p>
+<p>You can, for instance, create a novel programming language that compiles to native
+code and only present an LLM with a compiler and ask it to create the
+documentation for that language from the compiler alone.  You can then either
+continue that conversation or prime it from that created documentation alone and
+you can have an agent program in it.</p>
+<h2>How It Does It</h2>
+<p>This is a generally very reproducible situation that you can try yourself.  Have
+one agent and one model create your favorite language as per your specification
+and then pass that binary compiler to another model.</p>
+<p>It roughly goes like this: the model starts with the binary and will try to run
+it with <code>--help</code> to see what it has to work with.  It then dumps the strings and
+symbols from the compiler and its runtime library if there is one.</p>
+<p>This gives away quite a bit; in particular, this will reveal keywords and error
+messages.  In the case of a recent try I did, it also found the source of the
+standard library embedded in the binary.  From the error messages alone it
+picked up that the language has operations with handlers, which it took for
+algebraic effects, and something called a &#8220;callback binding&#8221;.</p>
+<p>From there, it starts guessing.  Its first hello world compiled right away
+because it had just read the standard library.  The callback binding was harder.
+It tried <code>let x &lt;- f();</code>, <code>let x = &lt;- f();</code> and <code>let (x) = f();</code> and the compiler
+rejected all of them.  So it wrote a script that tried tokens in different
+positions and grouped the errors.  One stood out: <code>let fn (</code>.  A few programs
+later it had <code>let fn(x: i64) -&gt; i64 = f(3);</code>, which is exactly what the language
+wants.</p>
+<p>Once it has something working, the model writes itself a script and runs tons of
+batches of tiny programs to answer questions about what works and doesn&#8217;t work.
+It immediately tried to figure out arithmetic, if integer overflows wrap, if
+recursive calls of local functions are possible and more.</p>
+<p>Unsurprisingly, not everything it writes compiles or runs, but the mistakes tend
+to be recoverable.  Every error it encountered, it utilized to narrow down the
+search.  This shows in-context learning at work: the model knows a lot about
+languages already and it uses that for the guesses, but the answers to those
+guesses narrow down further tries and also supply it with truly novel
+information it has never seen before that it can use going forward.</p>
+<p>After about five minutes of trial and error the model knows enough to write an
+example program and preliminary documentation.</p>
+<p>To give you an idea of what the model was up against, this is a small program
+that shows off some of the more unusual parts of the language:</p>
+<div class="highlight"><pre><span></span><span class="k">import</span><span class="w"> </span><span class="s">&quot;std/io&quot;</span><span class="p">;</span>
+<span class="k">import</span><span class="w"> </span><span class="s">&quot;std/result&quot;</span><span class="p">;</span>
+
+<span class="k">type</span><span class="w"> </span><span class="nc">Book</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nc">Empty</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="nc">Entry</span><span class="p">(</span><span class="n">name</span><span class="p">:</span><span class="w"> </span><span class="kt">str</span><span class="p">,</span><span class="w"> </span><span class="n">number</span><span class="p">:</span><span class="w"> </span><span class="kt">str</span><span class="p">,</span><span class="w"> </span><span class="n">rest</span><span class="p">:</span><span class="w"> </span><span class="nc">Book</span><span class="p">);</span>
+
+<span class="c1">// An operation: it has no body, the caller&#39;s scope provides one.</span>
+<span class="k">let</span><span class="w"> </span><span class="n">log</span><span class="p">:</span><span class="w"> </span><span class="k">fn</span><span class="p">(</span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="o">-&gt;</span><span class="w"> </span><span class="kt">unit</span><span class="p">;</span>
+
+<span class="k">let</span><span class="w"> </span><span class="n">lookup</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">fn</span><span class="p">(</span><span class="n">book</span><span class="p">:</span><span class="w"> </span><span class="nc">Book</span><span class="p">,</span><span class="w"> </span><span class="n">name</span><span class="p">:</span><span class="w"> </span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="o">-&gt;</span><span class="w"> </span><span class="n">result</span><span class="p">.</span><span class="nc">Result</span><span class="o">&lt;</span><span class="kt">str</span><span class="p">,</span><span class="w"> </span><span class="kt">str</span><span class="o">&gt;</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">match</span><span class="w"> </span><span class="n">book</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="nc">Empty</span><span class="w"> </span><span class="o">=&gt;</span><span class="w"> </span><span class="n">result</span><span class="p">.</span><span class="nc">Err</span><span class="p">(</span><span class="n">name</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">&quot; is not listed&quot;</span><span class="p">),</span>
+<span class="w">        </span><span class="nc">Entry</span><span class="p">(</span><span class="n">entry</span><span class="p">,</span><span class="w"> </span><span class="n">number</span><span class="p">,</span><span class="w"> </span><span class="n">rest</span><span class="p">)</span><span class="w"> </span><span class="o">=&gt;</span><span class="w"> </span><span class="k">if</span><span class="w"> </span><span class="n">entry</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">name</span><span class="w"> </span><span class="p">{</span>
+<span class="w">            </span><span class="n">result</span><span class="p">.</span><span class="nc">Ok</span><span class="p">(</span><span class="n">number</span><span class="p">)</span>
+<span class="w">        </span><span class="p">}</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="p">{</span>
+<span class="w">            </span><span class="nf">lookup</span><span class="p">(</span><span class="n">rest</span><span class="p">,</span><span class="w"> </span><span class="n">name</span><span class="p">)</span>
+<span class="w">        </span><span class="p">},</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="p">};</span>
+
+<span class="k">let</span><span class="w"> </span><span class="n">connect</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">fn</span><span class="p">(</span><span class="n">book</span><span class="p">:</span><span class="w"> </span><span class="nc">Book</span><span class="p">,</span><span class="w"> </span><span class="n">from</span><span class="p">:</span><span class="w"> </span><span class="kt">str</span><span class="p">,</span><span class="w"> </span><span class="n">to</span><span class="p">:</span><span class="w"> </span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="o">-&gt;</span><span class="w"> </span><span class="n">result</span><span class="p">.</span><span class="nc">Result</span><span class="o">&lt;</span><span class="kt">unit</span><span class="p">,</span><span class="w"> </span><span class="kt">str</span><span class="o">&gt;</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">result</span><span class="p">.</span><span class="nc">Ok</span><span class="p">(</span><span class="nf">log</span><span class="p">(</span><span class="nf">lookup</span><span class="p">(</span><span class="n">book</span><span class="p">,</span><span class="w"> </span><span class="n">from</span><span class="p">)</span><span class="o">?</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">&quot; calls &quot;</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="nf">lookup</span><span class="p">(</span><span class="n">book</span><span class="p">,</span><span class="w"> </span><span class="n">to</span><span class="p">)</span><span class="o">?</span><span class="p">))</span>
+<span class="p">};</span>
+
+<span class="k">let</span><span class="w"> </span><span class="n">with_book</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">fn</span><span class="p">(</span><span class="n">use</span><span class="p">:</span><span class="w"> </span><span class="k">fn</span><span class="p">(</span><span class="nc">Book</span><span class="p">)</span><span class="w"> </span><span class="o">-&gt;</span><span class="w"> </span><span class="kt">i64</span><span class="p">)</span><span class="w"> </span><span class="o">-&gt;</span><span class="w"> </span><span class="kt">i64</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nf">use</span><span class="p">(</span><span class="nc">Entry</span><span class="p">(</span><span class="s">&quot;Ada&quot;</span><span class="p">,</span><span class="w"> </span><span class="s">&quot;101&quot;</span><span class="p">,</span><span class="w"> </span><span class="nc">Entry</span><span class="p">(</span><span class="s">&quot;Lin&quot;</span><span class="p">,</span><span class="w"> </span><span class="s">&quot;102&quot;</span><span class="p">,</span><span class="w"> </span><span class="nc">Empty</span><span class="p">)))</span>
+<span class="p">};</span>
+
+<span class="k">let</span><span class="w"> </span><span class="n">main</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">fn</span><span class="p">()</span><span class="w"> </span><span class="o">-&gt;</span><span class="w"> </span><span class="kt">i64</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="c1">// The rest of the block becomes the callback passed to with_book.</span>
+<span class="w">    </span><span class="k">let</span><span class="w"> </span><span class="k">fn</span><span class="p">(</span><span class="n">book</span><span class="p">:</span><span class="w"> </span><span class="nc">Book</span><span class="p">)</span><span class="w"> </span><span class="o">-&gt;</span><span class="w"> </span><span class="kt">i64</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nf">with_book</span><span class="p">();</span>
+<span class="w">    </span><span class="k">scope</span><span class="w"> </span><span class="p">(</span><span class="n">log</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">fn</span><span class="p">(</span><span class="n">line</span><span class="p">:</span><span class="w"> </span><span class="kt">str</span><span class="p">)</span><span class="w"> </span><span class="o">-&gt;</span><span class="w"> </span><span class="kt">unit</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="n">io</span><span class="p">.</span><span class="nf">write</span><span class="p">(</span><span class="n">line</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="s">&quot;\n&quot;</span><span class="p">);</span>
+<span class="w">    </span><span class="p">})</span><span class="w"> </span><span class="p">{</span>
+<span class="w">        </span><span class="k">spawn</span><span class="w"> </span><span class="nf">connect</span><span class="p">(</span><span class="n">book</span><span class="p">,</span><span class="w"> </span><span class="s">&quot;Ada&quot;</span><span class="p">,</span><span class="w"> </span><span class="s">&quot;Lin&quot;</span><span class="p">);</span>
+<span class="w">        </span><span class="k">match</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="k">spawn</span><span class="w"> </span><span class="nf">connect</span><span class="p">(</span><span class="n">book</span><span class="p">,</span><span class="w"> </span><span class="s">&quot;Lin&quot;</span><span class="p">,</span><span class="w"> </span><span class="s">&quot;Sam&quot;</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">            </span><span class="n">result</span><span class="p">.</span><span class="nc">Ok</span><span class="p">(</span><span class="n">_</span><span class="p">)</span><span class="w"> </span><span class="o">=&gt;</span><span class="w"> </span><span class="p">(),</span>
+<span class="w">            </span><span class="n">result</span><span class="p">.</span><span class="nc">Err</span><span class="p">(</span><span class="n">message</span><span class="p">)</span><span class="w"> </span><span class="o">=&gt;</span><span class="w"> </span><span class="nf">log</span><span class="p">(</span><span class="n">message</span><span class="p">),</span>
+<span class="w">        </span><span class="p">}</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="mi">0</span>
+<span class="p">};</span>
+</pre></div>
+<p>This language obviously borrows from many languages but crucially it does not
+map cleanly onto any one in particular.  For example, functions only exist as
+<code>let name = fn(...) -&gt; T { ... };</code>, sum types name their fields but are
+constructed and matched positionally and concurrency is structured through
+<code>scope</code>, <code>spawn</code> and <code>await</code>.  There is only a <code>while</code> loop, generics are
+quite simplistic and there is the concept of &#8220;operations&#8221; which are functions
+that are dynamically injected into scopes.  And there is special syntax for
+passing a function body as callable argument to another function (<code>with_book</code>).</p>
+<p>You can see an example run of this here.  The model was not used to create the
+language in the first place.</p>
+<figure><p><strong>The session, from a binary to documentation</strong></p><p class="widget-feed"><em><a href="https://lucumr.pocoo.org/2027/1/1/agents-dont-hallucinate/">Interactive figure: see it in the post on the website.</a></em></p><figcaption><p>The whole session with Claude Opus 5.6 in <a href="https://pi.dev/">pi</a>.  Open a phase to see its tool calls, a call to see the reasoning before it, the exact command and its output.  Very long outputs are shortened.</p></figcaption></figure>
+<p>In a second session I asked it to write programs in the language from that
+documentation, and to fix the documentation where it turned out to be wrong:</p>
+<figure><p><strong>The follow-up, from documentation to programs</strong></p><p class="widget-feed"><em><a href="https://lucumr.pocoo.org/2027/1/1/agents-dont-hallucinate/">Interactive figure: see it in the post on the website.</a></em></p><figcaption><p>A new session with Claude Opus 5.6 that starts from the <code>LANGUAGE.md</code> the first one wrote.</p></figcaption></figure>
+<h3>Evaluating The Results</h3>
+<p>So how good are the results?  Every complete program in the documentation
+compiles and runs but the initial documentation from the reverse engineering
+came out somewhat imprecise.  Some things from the first session were left as
+open questions.  Once it started building some example programs against that
+documentation it answered most of them.</p>
+<p>As an example the initial documentation claimed that <code>unit</code> has no literal but
+it eventually figured out that <code>()</code> works too.  You can click through the
+annotated sessions above to see the ways this unfolded.</p>
+<p>Crucially you can run the same experiment with DeepSeek V4.1 Flash and you will
+find that it does well too.  It takes a very different trajectory but it also
+completes in about the same amount of time with an initial documentation and
+also successfully builds programs with it.</p>
+<h2>This Is Not Surprising</h2>
+<p>I mostly want to point out that none of this is surprising and it shouldn&#8217;t have
+been surprising for a very long time.  What is surprising is how there is still
+such a fundamental miscalculation by many programmers about what LLMs in agent
+harnesses can do because they tend to assume that there is not much of a
+difference in behavior between one-shot attempts and agent loops.</p>
+<p>In a loop, hallucinations are better thought of as potentially wasted tokens
+while solving a problem, and not an issue that prevents a solution from being
+found.  In fact, a whole range of tasks, particularly unknown ones, really
+benefit from the LLM making things up.  The wrong callback bindings were
+made up, and ruling them out is how it found the right one.  You want an LLM to
+be a bit creative when figuring stuff out and not give up.</p>
+<p>What makes this work is good error messages.  Good interpreters, validators for
+strict file formats and increasingly formal verification systems like
+<a href="https://en.wikipedia.org/wiki/Lean_(proof_assistant)">Lean</a> produce enough pushback to even weak models that for a surprisingly
+large corpus of problems getting it wrong doesn&#8217;t matter much.  Even if the LLM
+were to make stuff up, within a few iterations of tool calls it has usually
+resolved that problem.  What survives is what nothing pushed back on, like the
+claim about <code>unit</code>.  It took one program that tested it to fix it.</p>
+<p>This also means that you can end up in situations where it&#8217;s better to be less
+descriptive and rely on the error messages from bad tool calls.  Errors from bad
+tool calls are a great way to put progressive disclosure of capabilities into
+agents without having to waste tokens upfront describing every possible
+scenario, even if those might not matter at all for some tasks.</p>
+<p>At this point I think it&#8217;s crucial for engineers to adjust their priors
+accordingly when it comes to what these machines are capable of.  &#8220;LLMs can&#8217;t do
+that&#8221; is not a default position one should have.  There are still plenty of
+things they fail at, but that is something to find out by actively trying and
+not something to assume.  When you give an agent the right tools and a way to
+notice that it&#8217;s wrong you will find an increasingly shrinking set of problems
+that can&#8217;t be solved.  And if it failed at something a year ago give it another
+try.</p>
+<p>This matters beyond your own productivity.  The ingenuity of these machines in
+reverse engineering and then using that information in further iterations and
+turns is also why they are so effective at attacking existing systems.  They
+don&#8217;t just work well understanding Open Source code that is in their training set
+but also proprietary systems that they can only poke at from the outside, even
+without source access as demonstrated in the example above.</p>
+<p>If you want to have your favorite agent and model play around with it, the toy
+language is <a href="https://github.com/mitsuhiko/mlang">on GitHub</a> and there is also <a href="https://mitsuhiko.github.io/mlang/">documentation for
+it</a>.  But please don&#8217;t use it for anything.</p>
+<p><strong>Postscriptum:</strong> keen readers will have noticed that the strings in the binary
+included the source of the standard library, doc strings and all which helps the
+agent tremendously.  I chose this trajectory for the blog post because it&#8217;s
+nicer to read.  I also ran the same experiment with a compiler that hides all of
+that and it succeeds as well but takes a bit longer but equally successful.</p>
+<details><summary>The same two sessions without the readable standard library</summary>
+<figure><p><strong>From a binary to documentation, the hard way</strong></p><p class="widget-feed"><em><a href="https://lucumr.pocoo.org/2027/1/1/agents-dont-hallucinate/">Interactive figure: see it in the post on the website.</a></em></p><figcaption><p>The same prompt with Claude Opus 5.6, but the source of the standard library in the compiler is encoded and has no doc strings.</p></figcaption></figure>
+<figure><p><strong>The follow-up, from documentation to programs</strong></p><p class="widget-feed"><em><a href="https://lucumr.pocoo.org/2027/1/1/agents-dont-hallucinate/">Interactive figure: see it in the post on the website.</a></em></p><figcaption><p>A new session that starts from the <code>LANGUAGE.md</code> of the one above.</p></figcaption></figure>
+</details>
+        </div>
+      </article>
+    </main>
+  </body>
+</html>

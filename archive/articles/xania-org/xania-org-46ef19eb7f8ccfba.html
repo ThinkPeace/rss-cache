@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Introducing OoOpsie | rss-cache archive</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f2ea;
+        --card: #fffdfa;
+        --text: #1f2933;
+        --muted: #52606d;
+        --border: #d9cbb8;
+        --accent: #b05a33;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+        color: var(--text);
+        background: linear-gradient(180deg, #fbf8f2 0%, var(--bg) 100%);
+      }
+      main {
+        max-width: 820px;
+        margin: 0 auto;
+        padding: 2.5rem 1.25rem 4rem;
+      }
+      article {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 1.5rem;
+      }
+      h1 {
+        margin-top: 0;
+        font-size: clamp(2rem, 4vw, 3rem);
+        line-height: 1.05;
+      }
+      .meta {
+        color: var(--muted);
+        margin-bottom: 1.2rem;
+      }
+      .links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+        margin-bottom: 1.5rem;
+      }
+      .links a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+      .summary {
+        border-left: 4px solid var(--border);
+        padding-left: 1rem;
+        color: var(--muted);
+        margin-bottom: 1.5rem;
+      }
+      img {
+        max-width: 100%;
+        height: auto;
+      }
+      pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      a {
+        color: var(--accent);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <article>
+        <h1>Introducing OoOpsie</h1>
+        <div class="meta">Matt Godbolt’s blog 2027-01-01T13:24:00Z</div>
+        <div class="links">
+          <a href="http://xania.org/202701/introducing-ooopsie?utm_source=feed&amp;utm_medium=rss">Original article</a>
+          <a href="https://ThinkPeace.github.io/rss-cache/archive/articles/xania-org/xania-org-46ef19eb7f8ccfba.json">Archive JSON</a>
+          <a href="https://ThinkPeace.github.io/rss-cache/">rss-cache home</a>
+        </div>
+        <div class="summary">In which my retirement project, an out-of-order CPU visualiser, turns up early</div>
+        <div class="content">
+          <html:div xmlns:html="http://www.w3.org/1999/xhtml">
+<html:p class="ai-disclaimer">Written with LLM assistance.<html:br />Details at end.</html:p>
+
+
+<html:p>A few months back I sat down to chat with a few folks from JetBrains for a podcast<html:sup id="fnref:later"><html:a class="footnote-ref" href="#fn:later">1</html:a></html:sup>, and one of the questions was
+something like "what would you do if you had lots of spare time?" My answer was that I'd always wanted a way to watch a
+real CPU run code out of order. It'd be the culmination of all my hobbies<html:sup id="fnref:work"><html:a class="footnote-ref" href="#fn:work">2</html:a></html:sup>: <html:a href="https://godbolt.org/">Compiler Explorer</html:a> and
+compilers, <html:a href="https://bbc.xania.org/">emulation</html:a> and simulation, and reverse engineering
+<html:a href="/201602/bpu-part-one">how out-of-order CPUs work</html:a>. It had always been a dream, and I had vague plans to
+look into it when I retired.</html:p>
+
+<html:p>Then on Christmas Eve I was preparing for a <html:a href="https://www.youtube.com/live/In4GD8jIhII">live session</html:a><html:sup id="fnref:live"><html:a class="footnote-ref" href="#fn:live">3</html:a></html:sup> I was doing on Christmas morning, and thought: well, with AI maybe I
+don't have to wait.</html:p>
+
+<html:p>So here's <html:a href="https://ooopsie.dev">OoOpsie</html:a>, the <html:strong>O</html:strong>ut-<html:strong>o</html:strong>f-<html:strong>O</html:strong>rder <html:strong>P</html:strong>ipeline <html:strong>S</html:strong>imulator and
+<html:strong>I</html:strong>nteractive <html:strong>E</html:strong>xplorer<html:sup id="fnref:caps"><html:a class="footnote-ref" href="#fn:caps">4</html:a></html:sup>. It runs a program on a simulated CPU, in your browser<html:sup id="fnref:server"><html:a class="footnote-ref" href="#fn:server">5</html:a></html:sup>, and you can step through it one
+clock cycle at a time.</html:p>
+
+<html:p class="picture">
+<html:a href="/202701/wrong-path.png">
+<html:img src="/202701/wrong-path-thumb.png" width="720" height="450" alt="OoOpsie part way through a program, with a branch predicted wrongly and the instructions after it marked as being on the wrong path" />
+</html:a>
+<html:br />The hatched instructions are on the wrong path, but the CPU won't find that out for another four cycles.
+</html:p>
+
+
+<html:h3>What it shows</html:h3>
+
+<html:p>You probably know this, but modern CPUs don't run your program in the order you wrote it. They fetch a whole bunch of instructions, work out which ones
+are ready to go, and run those first. When they get to a branch they <html:a href="/201602/bpu-part-two">predict</html:a> which way it'll go and carry on fetching from
+there; if the prediction was wrong then everything after the branch gets thrown away, and they start again from the right place. They have sophisticated caches that try to hide the latency of memory, and predict memory accesses too.</html:p>
+
+<html:p>You can see all of that happening in OoOpsie: instructions being fetched, sitting in the scheduler waiting for their inputs,
+overtaking each other, and then retiring in the original order. The built-in programs come with guided tours, and you can write your own
+code too -- it's sent off to Compiler Explorer to be compiled.</html:p>
+
+<html:p>Instructions on the wrong path really do execute in OoOpsie, too, just like on a real CPU<html:sup id="fnref:real"><html:a class="footnote-ref" href="#fn:real">6</html:a></html:sup>. They compute values and pull lines into <html:a href="https://www.youtube.com/watch?v=SAk-6gVkio0">the cache</html:a> before they get thrown
+away, and that's enough for <html:a href="https://ooopsie.dev/#program=spectre-v1&amp;core=skylake">Spectre</html:a> to work without any special code for it in the simulator<html:sup id="fnref:spectre"><html:a class="footnote-ref" href="#fn:spectre">7</html:a></html:sup>.</html:p>
+
+<html:h3>The CPUs</html:h3>
+
+<html:p>You can pick from 34 at the moment<html:sup id="fnref:count"><html:a class="footnote-ref" href="#fn:count">8</html:a></html:sup>. The first was a "toy" core<html:sup id="fnref:lake"><html:a class="footnote-ref" href="#fn:lake">9</html:a></html:sup> that's a bit easier to follow, and since then it's gained
+Intel cores from the <html:a href="https://ooopsie.dev/#program=sum-array&amp;core=8086">8086</html:a><html:sup id="fnref:microcode"><html:a class="footnote-ref" href="#fn:microcode">10</html:a></html:sup> to Granite Rapids, AMD's Zen 2 to <html:a href="https://chipsandcheese.com/p/amds-ryzen-9950x-zen-5-on-desktop">Zen 5</html:a>, three Arm <html:a href="https://chipsandcheese.com/p/deep-diving-neoverse-n1">Neoverses</html:a>, a <html:a href="https://boom-core.org/">RISC-V</html:a>, and a <html:a href="https://www.eecg.utoronto.ca/~moshovos/ACA05/read/apha21264.pdf">DEC Alpha</html:a>.
+The oldest is the <html:a href="https://ooopsie.dev/#program=overtaking&amp;core=360-91">IBM 360/91</html:a> from 1967, whose floating point unit is where <html:a href="https://en.wikipedia.org/wiki/Tomasulo%27s_algorithm">Tomasulo's algorithm</html:a> comes from<html:sup id="fnref:tomasulo"><html:a class="footnote-ref" href="#fn:tomasulo">11</html:a></html:sup>. Being able to just tell an LLM "hey can you add <html:em>some new cpu</html:em> please" and have it appear within a few hours is mind-blowing, honestly.</html:p>
+
+<html:p>It does a few consoles as well. I used to <html:a href="/201002/developing-swat-gst-introduction">work in games</html:a>, and one of the example programs is the vertex loop from
+<html:a href="https://en.wikipedia.org/wiki/Red_Dog:_Superior_Firepower">Red Dog</html:a>, a Dreamcast game I worked on that came out in 2000. In <html:a href="https://github.com/mattgodbolt/reddog/blob/HEAD/dreamcast/reddog/game/render/striprender.src">the comments</html:a> I'd written down which cycle I thought each
+instruction would run on ("7 hooray!"<html:sup id="fnref:comments"><html:a class="footnote-ref" href="#fn:comments">12</html:a></html:sup>), and they add up to 32 cycles per vertex. <html:a href="https://ooopsie.dev/#program=red-dog&amp;core=sh4">OoOpsie makes it 33</html:a><html:sup id="fnref:cycle"><html:a class="footnote-ref" href="#fn:cycle">13</html:a></html:sup>,
+so 24-year-old me wasn't as wrong as I thought he'd be!</html:p>
+
+<html:p class="picture">
+<html:a href="/202701/red-dog.png">
+<html:img src="/202701/red-dog-thumb.png" width="720" height="450" alt="Red Dog's vertex loop running on the simulated SH-4, two instructions at a time" />
+</html:a>
+<html:br />Red Dog's vertex loop on the Dreamcast's SH-4, which can run two instructions at once.
+</html:p>
+
+
+<html:h3>How accurate is it?</html:h3>
+
+<html:p>The programs really run, and on nearly all the out-of-order cores each instruction's result is checked against a much simpler interpreter as it retires. The timing is
+harder, as the manufacturers don't publish much of what you'd need to know. For ten of the Intel and AMD cores we measured the
+instructions ourselves<html:sup id="fnref:we"><html:a class="footnote-ref" href="#fn:we">14</html:a></html:sup> on real machines, a few of them rented from <html:a href="https://aws.amazon.com/ec2/">AWS</html:a>, and some borrowed briefly from work (thanks!). The <html:a href="https://github.com/ithemal/bhive">BHive</html:a> project has published timings of
+lots of short blocks of code on a real Skylake, and we're within 10% of theirs for 89% of the 5,000 we tried.</html:p>
+
+<html:p>That's all short snippets, though: none of the cores have been compared with real hardware on whole programs yet, and several of the older
+ones are pretty approximate. The "What's real" page on the site says what we know about each one.</html:p>
+
+<html:p>We've leant heavily on people who've spent years working out what's inside these chips and publishing it. <html:a href="https://www.agner.org/optimize/">Agner
+Fog</html:a> kindly let us use numbers from the instruction tables, and everyone else is in the site's credits (it's a long list).</html:p>
+
+<html:h3>Who wrote it</html:h3>
+
+<html:p><html:a href="https://claude.ai">Claude</html:a> did: all the code, and nearly all the words on the site, with considerable guidance from me to try and get it sounding a little less...LLMey. I decided what the code should do, how it should look, what approaches to take, how to make it modular, advised on testing, ran tests on my own
+machines to see if it matched, and argued about how it should all fit together.</html:p>
+
+<html:p>On the first day, for example, there was a caption that said "Fetch starts in cycle 29". I asked why, and Claude said the caption was badly worded and
+it'd get it reworded. It wasn't a caption problem, though! Fetch starts at cycle 0, and then there's a <html:em>LOOOOONG</html:em> wait
+while the first instructions come from memory. The simulator had that right, but the display didn't show any fetching
+until cycle 29. LLMs are powerful tools, but like any tool they need to be used carefully and advisedly. I can't imagine I caught all of the issues, so I'm hoping that now it's public I can crowdsource any fixes.</html:p>
+
+<html:p>I have very mixed feelings about all this. I would never have had the time to make it without Claude, but it doesn't feel like it's "mine".
+I'm thinking of myself as the <html:a href="https://en.wikipedia.org/wiki/Executive_producer">executive producer</html:a>, I suppose. I do take responsibility for it though, so if you find something wrong please tell me at
+<html:a href="mailto:bugs@ooopsie.dev">bugs@ooopsie.dev</html:a> and I'll get it fixed.</html:p>
+
+<html:h3>Having a go</html:h3>
+
+<html:p>It's at <html:a href="https://ooopsie.dev">ooopsie.dev</html:a>, and it runs in your browser. It works on a phone, but it's quite a lot better on a big screen. One day I'll make a website that works on a phone screen but I'm pretty rubbish at it, it seems.
+The "Show me around" button is the place to start.</html:p>
+
+<html:p>Let me know what you think on <html:a href="https://bsky.app/profile/matt.godbolt.org">Bluesky</html:a> or <html:a href="https://hachyderm.io/@mattgodbolt">Mastodon</html:a>!</html:p>
+
+<html:h3>Disclaimer</html:h3>
+
+<html:p>This article was written with <html:a href="/202505/ai-and-compiler-explorer">LLM assistance</html:a>: Claude interviewed me, wrote a draft from my answers and from things I'd said while we were building OoOpsie, and then I went in and hacked it around to fit what I wanted to say.</html:p>
+
+<html:div class="footnote">
+<html:hr />
+<html:ol>
+<html:li id="fn:later">
+<html:p>Apparently the episode I'm on will be out in February. <html:a class="footnote-backref" href="#fnref:later" title="Jump back to footnote 1 in the text">↩</html:a></html:p>
+</html:li>
+<html:li id="fn:work">
+<html:p>Worrying about performance is also what I do in my <html:a href="https://www.hudsonrivertrading.com/">day job</html:a>, so there'd be a bit of that in there too. <html:a class="footnote-backref" href="#fnref:work" title="Jump back to footnote 2 in the text">↩</html:a></html:p>
+</html:li>
+<html:li id="fn:live">
+<html:p>The finale of my <html:a href="https://www.youtube.com/playlist?list=PLN7owJBX-Fcc">Advent of Microarchitecture</html:a> series. <html:a class="footnote-backref" href="#fnref:live" title="Jump back to footnote 3 in the text">↩</html:a></html:p>
+</html:li>
+<html:li id="fn:caps">
+<html:p>That's a big O, a little o, and another big O. The URL is all lower case, thankfully. <html:a class="footnote-backref" href="#fnref:caps" title="Jump back to footnote 4 in the text">↩</html:a></html:p>
+</html:li>
+<html:li id="fn:server">
+<html:p>No server in this case, everything is built as wasm (though if you write your own code, that does get sent to Compiler Explorer to be compiled). I've had enough headaches recently with <html:a href="https://www.patreon.com/posts/178783593">break-ins at Compiler Explorer</html:a>, and it's refreshing to think the simulator itself runs on your own hardware, locally, not on mine! <html:a class="footnote-backref" href="#fnref:server" title="Jump back to footnote 5 in the text">↩</html:a></html:p>
+</html:li>
+<html:li id="fn:real">
+<html:p>OoOpsie is as close to real as I can get it: it's based on measurements where possible, and educated guesses where not. Tools like <html:a href="https://uica.uops.info/">uiCA</html:a> are great at predicting how fast a loop will run, but I wanted to see the whole thing: caches, branch mispredictions and all. <html:a class="footnote-backref" href="#fnref:real" title="Jump back to footnote 6 in the text">↩</html:a></html:p>
+</html:li>
+<html:li id="fn:spectre">
+<html:p><html:a href="https://ooopsie.dev/#program=meltdown&amp;core=skylake">Meltdown</html:a> works too, on Skylake and older Intel cores. The newer ones are immune, though for some of them that's an educated guess. The kernel it "steals" data from is a pretend one. <html:a class="footnote-backref" href="#fnref:spectre" title="Jump back to footnote 7 in the text">↩</html:a></html:p>
+</html:li>
+<html:li id="fn:count">
+<html:p>Two of them never existed: the toy one, and an <html:a href="https://ooopsie.dev/#program=sum-array&amp;core=65ooo2">out-of-order 6502</html:a>. I had to have a <html:a href="https://ooopsie.dev/#program=sum-array&amp;core=6502">normal 6502</html:a> too, of course. <html:a class="footnote-backref" href="#fnref:count" title="Jump back to footnote 8 in the text">↩</html:a></html:p>
+</html:li>
+<html:li id="fn:lake">
+<html:p>It's called <html:a href="https://ooopsie.dev/#program=branchy&amp;core=toy">Puddle Lake</html:a> on the site. Intel had already used all <html:a href="https://chipsandcheese.com/p/skylake-intels-longest-serving-architecture">the</html:a> <html:a href="https://www.7-cpu.com/cpu/Ice_Lake.html">bigger</html:a> <html:a href="https://chipsandcheese.com/2021/12/02/popping-the-hood-on-golden-cove/">lakes</html:a>. <html:a class="footnote-backref" href="#fnref:lake" title="Jump back to footnote 9 in the text">↩</html:a></html:p>
+</html:li>
+<html:li id="fn:microcode">
+<html:p>This one runs the original chip's <html:a href="https://www.righto.com/2022/11/how-8086-processors-microcode-engine.html">actual microcode</html:a>, which Andrew Jenner read from <html:a href="https://www.righto.com/">Ken Shirriff</html:a>'s photographs of a real one. <html:a class="footnote-backref" href="#fnref:microcode" title="Jump back to footnote 10 in the text">↩</html:a></html:p>
+</html:li>
+<html:li id="fn:tomasulo">
+<html:p>Robert Tomasulo's <html:a href="https://bitsavers.org/pdf/ibm/IBM_Journal_of_Research_and_Development/111/tomasulo.pdf">paper</html:a> came out the same year. <html:a class="footnote-backref" href="#fnref:tomasulo" title="Jump back to footnote 11 in the text">↩</html:a></html:p>
+</html:li>
+<html:li id="fn:comments">
+<html:p>The rest of the comments are no more professional: "SQ blast that badger", "pop the weazel" and "Decrementationismalistically loop counterissimo", which is me subtracting one. My comments have matured as I have, thankfully. <html:a class="footnote-backref" href="#fnref:comments" title="Jump back to footnote 12 in the text">↩</html:a></html:p>
+</html:li>
+<html:li id="fn:cycle">
+<html:p>The <html:a href="https://www.renesas.com/en/document/mas/sh-4-software-manual">SH-4 manual</html:a> contradicts itself about the odd cycle: its tables say you have to wait three cycles between loading a value and using it in a matrix multiply, but the text suggests two. With two, we get 32. I do have a Dreamcast to try it on, just not with me, so finding out which is right will have to wait until later in the new year. <html:a class="footnote-backref" href="#fnref:cycle" title="Jump back to footnote 13 in the text">↩</html:a></html:p>
+</html:li>
+<html:li id="fn:we">
+<html:p>"We" here is me and Claude, and not the Compiler Explorer team as it usually is on this blog. More on that below. <html:a class="footnote-backref" href="#fnref:we" title="Jump back to footnote 14 in the text">↩</html:a></html:p>
+</html:li>
+</html:ol>
+</html:div>
+
+    </html:div>
+        </div>
+      </article>
+    </main>
+  </body>
+</html>
